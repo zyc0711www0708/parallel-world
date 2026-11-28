@@ -1,0 +1,57 @@
+<div class="inline-drawer">
+    <div class="inline-drawer-toggle inline-drawer-header">
+        <b>平行世界 · Parallel World</b>
+        <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+    </div>
+    <div class="inline-drawer-content">
+        <p class="pw-settings-hint">
+            闭嘴运行的后台世界模拟器：它在你看不见的地方推进事件，再把结果注入到下一次回复里。
+            详细操作都在悬浮面板里 —— 右下角的 🌌 按钮。
+        </p>
+
+        <label class="checkbox_label" for="pw_cfg_enabled">
+            <input type="checkbox" id="pw_cfg_enabled">
+            <span>启用平行世界</span>
+        </label>
+
+        <div class="pw-settings-block">
+            <label for="pw_cfg_api_type">模型来源</label>
+            <select id="pw_cfg_api_type">
+                <option value="current">跟随当前（酒馆正在用的模型）</option>
+                <option value="custom">单独填一个 OpenAI 兼容接口</option>
+            </select>
+        </div>
+
+        <div id="pw_custom_api_box" class="pw-settings-block">
+            <label for="pw_cfg_base_url">Base URL</label>
+            <input type="text" id="pw_cfg_base_url" placeholder="https://api.example.com/v1">
+
+            <label for="pw_cfg_api_key">API Key</label>
+            <input type="password" id="pw_cfg_api_key" placeholder="sk-...">
+
+            <label for="pw_cfg_model">模型名</label>
+            <input type="text" id="pw_cfg_model" placeholder="deepseek-v4.1-flash">
+
+            <label for="pw_cfg_max_tokens">最大 token（可留空）</label>
+            <input type="text" id="pw_cfg_max_tokens" placeholder="2000">
+
+            <div class="pw-settings-row">
+                <button type="button" id="pw_cfg_test_api" class="menu_button">测试连通</button>
+                <span id="pw_cfg_test_result" class="pw-settings-result"></span>
+            </div>
+            <p class="pw-settings-hint">
+                浏览器直连第三方接口会受跨域限制（对方必须允许跨域）。如果测试失败但接口本身没问题，把这个地址换成你自己能访问的中转。
+            </p>
+        </div>
+
+        <div class="pw-settings-row">
+            <button type="button" id="pw_cfg_open_panel" class="menu_button">打开控制面板</button>
+            <button type="button" id="pw_cfg_run" class="menu_button">立刻推进一次</button>
+        </div>
+
+        <p class="pw-settings-hint">
+            斜杠命令：<code>/pw-run</code> <code>/pw-open</code> <code>/pw-status</code> <code>/pw-roll</code> <code>/pw-clear</code>。
+            世界数据存在当前聊天里，跟着聊天文件走；换卡或换聊天会自动换成新的世界，旧的不受影响。
+        </p>
+    </div>
+</div>

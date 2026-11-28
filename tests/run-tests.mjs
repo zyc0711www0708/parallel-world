@@ -1,0 +1,334 @@
+/**
+ * 自测：只测纯逻辑（解析、合并、注入文本、骰子、配置规整）。
+ * 界面和真机行为测不到 —— 那必须在真的酒馆里点一遍。
+ * 跑法：node tests/run-tests.mjs
+ */
+
+import { normalizeConfig, DEFAULT_CONFIG } from '../lib/config.js';
+import { extractJson, shapeResult, normalizeImpact, clampProgress } from '../lib/parse.js';
+import { advanceTurn, applyResult, effectiveImpact, missingSlotCount, sortForInject } from '../lib/engine.js';
+import { buildInjectText, applyInject, INJECT_KEY } from '../lib/inject.js';
+import { buildAdvancePrompt, stripExclusionTags } from '../lib/prompt.js';
+import { ensureSchedule, shouldRoll, rollDie, recordRoll, decayDice } from '../lib/dice.js';
+import * as think from '../lib/think.js';
+import { loadData, saveData, clearData, isDataEmpty, snapshot, restoreLatestSnapshot } from '../lib/store.js';
+
+let pass = 0;
+let fail = 0;
+const failures = [];
+
+function ok(name, cond, extra = '') {
+    if (cond) {
+        pass++;
+        console.log(`  ✓ ${name}`);
+    } else {
+        fail++;
+        failures.push(name);
+        console.log(`  ✕ ${name}${extra ? ` — ${extra}` : ''}`);
+    }
+}
+
+function group(title) {
+    console.log(`\n【${title}】`);
+}
+
+/* ------------------------------------------------------------- 假酒馆上下文 */
+
+function installFakeST(opts = {}) {
+    const calls = [];
+    const meta = opts.meta || {};
+    const settings = opts.settings || {};
+    globalThis.SillyTavern = {
+        getContext: () => ({
+            characters: opts.characters || [{ name: '测试角色', description: '一个用来测试的角色设定。', personality: '冷静', scenario: '' }],
+            characterId: opts.characterId ?? 0,
+            chat: opts.chat || [],
+            chatMetadata: meta,
+            extensionSettings: settings,
+            chatId: opts.chatId ?? '测试角色 - 2026-1-1@12h0m0s000ms',
+            eventSource: null,
+            event_types: {},
+            setExtensionPrompt: (...args) => calls.push(args),
+            saveSettingsDebounced: () => { settings.__saved = (settings.__saved || 0) + 1; },
+            saveMetadataDebounced: () => { meta.__saved = (meta.__saved || 0) + 1; },
+        }),
+    };
+    return { calls, meta, settings };
+}
+
+/* ------------------------------------------------------------------ 1 解析 */
+
+group('解析层 parse.js');
+{
+    ok('去 ```json 围栏', extractJson('```json\n{"a":1}\n```').ok);
+    ok('夹在废话里也能抠出来', extractJson('好的，结果如下：\n{"a":1}\n希望有帮助').ok);
+    ok('单个坏字段不影响整体', extractJson('{"a":1,}').ok);
+    ok('全角引号能救回来', extractJson('{“a”:1}').ok);
+    ok('纯废话要报错而不是瞎猜', extractJson('抱歉，我无法完成这个请求。').ok === false);
+
+    ok('中文影响等级映射为 high', normalizeImpact('高') === 'high');
+    ok('中文"最高"映射为 critical', normalizeImpact('最高') === 'critical');
+    ok('进度越界夹到 0~100', clampProgress(150) === 100 && clampProgress(-5) === 0);
+
+    const shaped = shapeResult({
+        world_clock: '第 3 日 傍晚',
+        global_state: { title: '边境紧张', detail: '粮价上涨' },
+        modules: [
+            { id: 'new-1', title: '商会内讧', type: '势力', impact_level: '高', progress: 120, remaining_turns: 2 },
+            { title: '', detail: '没有标题的应该被丢掉' },
+        ],
+        npcs: [{ name: '王管事', location: '东市', emotion_level: 70, commitments: '承诺甲、承诺乙' }],
+        npc_relations: [{ from: '王管事', to: '王管事', level: 10 }],
+        inject_summary: { global_summary: '总述', module_summaries: [{ id: 'new-1', summary: '摘要' }] },
+    });
+    ok('世界时间被读出来', shaped.worldClock === '第 3 日 傍晚');
+    ok('没标题的事件被丢掉', shaped.modules.length === 1);
+    ok('事件类型中文归一到 faction', shaped.modules[0].type === 'faction');
+    ok('进度 120 夹到 100', shaped.modules[0].progress === 100);
+    ok('自己关系自己会被丢', shaped.relations.length === 0);
+    ok('承诺字符串被切成数组', Array.isArray(shaped.npcs[0].commitments) && shaped.npcs[0].commitments.length === 2);
+}
+
+/* ------------------------------------------------------------------ 2 引擎 */
+
+group('引擎层 engine.js');
+{
+    const cfg = normalizeConfig({ moduleCount: 1 });
+    const data = {
+        turn: 0,
+        modules: [
+            { id: 'a', title: 'A', remainingTurns: 1, lifecycleState: 'ready' },
+            { id: 'b', title: 'B', remainingTurns: 3, lifecycleState: 'ready' },
+        ],
+        npcs: [], npcRelations: [], inject: { globalSummary: '', moduleSummaries: [] }, factionReputation: {},
+        globalState: { title: '', detail: '' }, worldClock: '',
+    };
+
+    const retired = advanceTurn(data);
+    ok('轮次 +1', data.turn === 1);
+    ok('寿命归零的事件退场', retired.length === 1 && data.modules.length === 1);
+    ok('剩余轮数递减', data.modules[0].remainingTurns === 2);
+
+    ok('进度满 100 升到 critical', effectiveImpact({ impactLevel: 'low', progress: 100 }) === 'critical');
+    ok('进度没满保持原等级', effectiveImpact({ impactLevel: 'low', progress: 60 }) === 'low');
+
+    const shaped = shapeResult({
+        modules: [{ id: 'b', title: 'B 更新', impact_level: 'critical', detail: '' }],
+    });
+    const applied = applyResult(data, shaped, cfg, {});
+    ok('更新已有事件', data.modules.some(m => m.impactLevel === 'critical'));
+    const b = data.modules.find(m => m.id === 'b');
+    ok('这次没给的内容不会被清空（保留原标题衍生的字段）', typeof b.title === 'string' && b.title.length > 0);
+    ok('applyResult 返回改动 id', Array.isArray(applied.touched));
+
+    const onlyNew = shapeResult({ modules: [{ id: 'zzz', title: '不存在的事件' }] });
+    const res = applyResult(data, onlyNew, cfg, { existingOnly: true });
+    ok('推进模式下未知 id 被忽略并给提示', res.warnings.length === 1 && !data.modules.some(m => m.id === 'zzz'));
+
+    // 事件上限
+    const big = { turn: 0, modules: [], npcs: [], npcRelations: [], inject: { globalSummary: '', moduleSummaries: [] }, factionReputation: {}, globalState: { title: '', detail: '' }, worldClock: '' };
+    const many = shapeResult({ modules: Array.from({ length: 8 }, (_, i) => ({ id: `m${i}`, title: `事件${i}`, impact_level: 'low' })) });
+    const r2 = applyResult(big, many, cfg, {});
+    ok('事件数按 3 倍镜头数截断', big.modules.length === 3, `实得 ${big.modules.length}`);
+    ok('截断会给出警告', r2.warnings.some(w => w.includes('截断')));
+
+    ok('缺几个事件能算出来', missingSlotCount({ modules: [{ remainingTurns: 2, lifecycleState: 'ready' }] }, normalizeConfig({ moduleCount: 6 })) === 5);
+    ok('注入排序把高影响放后面', sortForInject([{ impactLevel: 'high' }, { impactLevel: 'low' }])[0].impactLevel === 'low');
+}
+
+/* ------------------------------------------------------------------ 3 注入 */
+
+group('注入层 inject.js');
+{
+    const { calls } = installFakeST();
+    const cfg = normalizeConfig({ injectPosition: 0, maxInjectModules: 8, maxUrgentEvents: 3 });
+    const data = {
+        turn: 5,
+        worldClock: '第 4 日 清晨',
+        globalState: { title: '城外有兵', detail: '粮道被断' },
+        modules: [
+            { id: 'l1', title: '井边闲话', type: 'daily', impactLevel: 'low', remainingTurns: 2, lifecycleState: 'ready', currentState: '有人在说粮价', detail: '' },
+            { id: 'l2', title: '孩子打架', type: 'daily', impactLevel: 'none', remainingTurns: 2, lifecycleState: 'ready', currentState: '两个小孩吵架', detail: '' },
+            { id: 'm1', title: '粮价翻倍', type: 'event', impactLevel: 'mid', remainingTurns: 3, lifecycleState: 'ready', currentState: '粮价涨了', progressEnabled: true, progress: 40, progressNote: '继续涨', detail: '' },
+            { id: 'm2', title: '商队改道', type: 'event', impactLevel: 'mid', remainingTurns: 2, lifecycleState: 'ready', currentState: '绕北线走', detail: '' },
+            { id: 'h1', title: '北门夜袭', type: 'danger', impactLevel: 'critical', remainingTurns: 4, lifecycleState: 'ready', currentState: '有人在集结', nextTendency: '今夜就动', detail: '' },
+        ],
+        npcs: [{ name: '王管事', location: '东市', health: '尚可', fatigue: '轻', standing: '管事', currentThought: '得囤粮', shortTermGoal: '抢一批粮', longTermGoal: '做粮行东家', commitments: ['答应向东家交货'], debts: [], autonomy: '想自己干一票', attitudeLevel: 60 }],
+        npcRelations: [{ from: '王管事', to: '东家', valence: '雇佣', level: 20 }],
+        factionReputation: {},
+        inject: { globalSummary: '局面在恶化', moduleSummaries: [] },
+        dice: { nextTurn: 9, log: [], last: { active: true, value: 9, difficulty: 'normal', impact: 'high', title: '城门失火', detail: '火起于仓房', consequence: '粮仓烧了一半' } },
+    };
+
+    const text = buildInjectText(cfg, data);
+    ok('外层有 <parallel_world> 包裹', text.startsWith('<parallel_world>') && text.trimEnd().endsWith('</parallel_world>'));
+    ok('含防全知规则', text.includes('【防全知规则】'));
+    ok('含防用户中心化提醒', text.includes('【🌌 防用户中心化提醒】'));
+    ok('含世界时间', text.includes('【后台世界时间】第 4 日 清晨'));
+    ok('含整体摘要', text.includes('粮道被断'));
+    ok('含 NPC 档案段', text.includes('【NPC 角色档案摘要｜主线互动时必须参考】'));
+    ok('低影响用绿色标题', text.includes('🟢🟢🟢【低影响后台事件'));
+    ok('高影响用红色标题', text.includes('🔴🔴🔴【高/最高影响后台事件'));
+    ok('骰子事件单独一块', text.includes('🎲🎲🎲【本轮强制骰子事件'));
+    ok('注入条数不超过上限', (text.match(/【\d+\. /g) || []).length <= cfg.maxInjectModules);
+
+    applyInject(cfg, data);
+    ok('setExtensionPrompt 被调用一次', calls.length === 1);
+    ok('用的 key 是固定的唯一 key', calls[0][0] === INJECT_KEY);
+    ok('传了 7 个参数', calls[0].length === 7, `实得 ${calls[0].length}`);
+    ok('position 用 IN_PROMPT=0', calls[0][2] === 0);
+    ok('role 用 SYSTEM=0', calls[0][5] === 0);
+
+    const empty = buildInjectText(cfg, { modules: [], npcs: [], globalState: { title: '', detail: '' }, worldClock: '' });
+    ok('空世界不产生注入文本', empty === '');
+}
+
+/* ------------------------------------------------------------------ 4 提示词 */
+
+group('提示词层 prompt.js');
+{
+    const { } = installFakeST({
+        chat: [
+            { is_user: true, mes: '我走进东市。' },
+            { is_user: false, name: '测试角色', mes: '<fox_tip>给模型看的提示</fox_tip>市集很吵，有人在吵架。' },
+            { is_user: true, mes: '我听见了。' },
+        ],
+    });
+    ok('能剥掉配置里的成对标签', stripExclusionTags('<fox_tip>x</fox_tip>正文', [{ start: '<fox_tip>', end: '</fox_tip>' }]) === '正文');
+    ok('没有该标签时不动原文', stripExclusionTags('普通正文', [{ start: '<fox_tip>', end: '</fox_tip>' }]) === '普通正文');
+    ok('也接受纯标签名写法', stripExclusionTags('<fox_selc>a</fox_selc>后面', ['<fox_selc>']) === '后面');
+
+    const cfg = normalizeConfig({ chatHistoryLimit: 10, eventWordMin: 100, eventWordMax: 300 });
+    const data = {
+        turn: 3, worldClock: '第 2 日', globalState: { title: '平稳', detail: '' },
+        modules: [{ id: 'a', title: '已有事件', type: 'event', impactLevel: 'mid', remainingTurns: 2, lifecycleState: 'ready', currentState: '状态', detail: '细节' }],
+        npcs: [{ name: '张三', location: '东市', currentThought: '想吃饭' }],
+        npcRelations: [],
+    };
+    const built = buildAdvancePrompt(cfg, data, globalThis.SillyTavern.getContext(), { slots: 3 });
+    ok('系统提示含 JSON 结构说明', built.systemPrompt.includes('"world_clock"'));
+    ok('系统提示含硬规则', built.systemPrompt.includes('后台世界模拟器'));
+    ok('用户提示含角色名', built.prompt.includes('测试角色'));
+    ok('用户提示含世界状态段', built.prompt.includes('【世界当前状态】'));
+    ok('用户提示要求新增 3 个事件', built.prompt.includes('新增 3 个全新事件'));
+    ok('历史里的隐藏标签被剥掉', !built.prompt.includes('给模型看的提示'));
+    ok('历史正文保留', built.prompt.includes('市集很吵'));
+
+    const cfgNoSlots = normalizeConfig({ chatHistoryLimit: 10 });
+    const b2 = buildAdvancePrompt(cfgNoSlots, data, globalThis.SillyTavern.getContext(), { slots: 0 });
+    ok('名额为 0 时要求不新增', b2.prompt.includes('不新增事件'));
+}
+
+/* ------------------------------------------------------------------ 5 骰子 */
+
+group('命运骰 dice.js');
+{
+    const cfg = normalizeConfig({});
+    const data = { turn: 0, modules: [], npcs: [], npcRelations: [], inject: { globalSummary: '', moduleSummaries: [] }, factionReputation: {}, globalState: { title: '', detail: '' }, worldClock: '', dice: { nextTurn: 0, log: [], last: null } };
+
+    const next = ensureSchedule(data, cfg);
+    ok('首次排程落在 4~10 之间', next >= cfg.dice.intervalMin && next <= cfg.dice.intervalMax, `实得 ${next}`);
+    ok('没到点不掷', shouldRoll(data, cfg) === false);
+
+    data.turn = next;
+    ok('到点该掷', shouldRoll(data, cfg) === true);
+    ok('关掉骰子就不掷', shouldRoll(data, normalizeConfig({ dice: { enabled: false } })) === false);
+
+    const hardCfg = normalizeConfig({ dice: { intervalMin: 5, intervalMax: 5, difficulty: 'hard' } });
+    const roll = rollDie(hardCfg);
+    ok('骰面固定时唯一值', roll.value === 5 && roll.min === 5 && roll.max === 5);
+    ok('区间为零不会算出 NaN', Number.isFinite(roll.ratio));
+    ok('严苛难度下满值出 critical', roll.impact === 'critical' && roll.success === true);
+
+    const rec = recordRoll(data, cfg, roll, { title: '测试事件', summary: '摘要' });
+    ok('记录写进 data.dice.log', data.dice.log.length === 1 && rec.value === roll.value);
+    ok('last 标记为 active', data.dice.last.active === true);
+    ok('掷完自动重排下次', data.dice.nextTurn > data.turn);
+
+    for (let i = 0; i < 40; i++) recordRoll(data, cfg, roll, {});
+    ok('骰子记录最多留 30 条', data.dice.log.length === 30, `实得 ${data.dice.log.length}`);
+
+    ok('下一轮骰子事件降级', (decayDice(data), data.dice.last.active === false));
+}
+
+/* ------------------------------------------------------------------ 6 思考 */
+
+group('思考模块 think.js');
+{
+    const cfg = normalizeConfig({});
+    ok('默认 5 个模块', think.ensureModules(cfg).length === 5);
+    ok('默认关闭时不产生启用列表', think.enabledModules(cfg).length === 0);
+
+    cfg.think.enabled = true;
+    ok('打开后返回启用的模块', think.enabledModules(cfg).length >= 3);
+    ok('关掉一个模块生效', (think.toggleModule(cfg, 'anti_omniscience', false), think.enabledModules(cfg).every(m => m.id !== 'anti_omniscience')));
+    ok('改内容生效', (think.setModuleContent(cfg, 'causality', { content: '新的要求' }), think.ensureModules(cfg).find(m => m.id === 'causality').content === '新的要求'));
+    const added = think.addModule(cfg, { name: '自定义', content: '内容' });
+    ok('能加自定义模块', typeof added === 'string' && think.ensureModules(cfg).some(m => m.id === added));
+    ok('能上移', (think.moveModule(cfg, added, -1), think.ensureModules(cfg)[think.ensureModules(cfg).length - 2].id === added));
+    ok('能删除', (think.removeModule(cfg, added), !think.ensureModules(cfg).some(m => m.id === added)));
+    ok('恢复默认', (think.resetModules(cfg), think.ensureModules(cfg).length === 5));
+}
+
+/* ------------------------------------------------------------------ 7 配置 */
+
+group('配置层 config.js');
+{
+    const cfg = normalizeConfig({});
+    ok('默认不自动启用', cfg.enabled === false);
+    ok('默认手动模式', cfg.autoMode === 'manual');
+    ok('默认注入到末尾', Number(cfg.injectPosition) === 0);
+    ok('默认输出预算 1200', cfg.responseLength === 1200);
+
+    ok('非法 autoMode 退回 manual', normalizeConfig({ autoMode: '乱写' }).autoMode === 'manual');
+    ok('镜头数夹到上限 24', normalizeConfig({ moduleCount: 999 }).moduleCount === 24);
+    ok('间隔 0 夹到 1', normalizeConfig({ autoInterval: 0 }).autoInterval === 1);
+    ok('最长字数不会小于最短', (() => { const c = normalizeConfig({ eventWordMin: 500, eventWordMax: 100 }); return c.eventWordMax >= c.eventWordMin; })());
+    ok('通用异常 exclusionTags 退回默认', normalizeConfig({ exclusionTags: 'something' }).exclusionTags.length === 2);
+    ok('apiType 只有 custom 才是自定义', normalizeConfig({ apiType: 'weird' }).apiType === 'current');
+    ok('默认配置对象没被改坏', DEFAULT_CONFIG.dice.intervalMin === 4);
+}
+
+/* ------------------------------------------------------------------ 8 存档 */
+
+group('存档层 store.js');
+{
+    const { meta } = installFakeST({ meta: {}, chatId: 'C - 2026-1-1@0h0m0s0ms' });
+
+    ok('空存档判定为 empty', isDataEmpty(loadData()) === true);
+
+    const data = loadData();
+    data.worldClock = '第 1 日';
+    data.modules = [{ id: 'a', title: '事件A', remainingTurns: 2, lifecycleState: 'ready' }];
+    ok('写入成功', saveData(data) === true);
+    ok('读回来还有', loadData().modules.length === 1);
+    ok('数据存在 chatMetadata 里', typeof meta.pwWorld === 'object');
+
+    ok('快照可以拍', snapshot('测试') === true);
+    ok('快照存进 data 内', (loadData().snapshots || []).length === 1);
+
+    const cleared = clearData();
+    ok('清空后回到空状态', isDataEmpty(cleared) === true);
+
+    // 换聊天不能串档
+    const otherCtx = installFakeST({ meta: { pwWorld: { boundCharId: '0', boundChatId: 'C - 2026-1-1@0h0m0s0ms', modules: [{ id: 'x', title: '旧世界', remainingTurns: 1, lifecycleState: 'ready' }] } }, chatId: '另一个聊天 - 2026-2-2@0h0m0s0ms' });
+    ok('换聊天后旧数据不串进来', loadData().modules.length === 0);
+
+    // 还原快照
+    const ctx3 = installFakeST({ meta: {}, chatId: 'C - 2026-1-1@0h0m0s0ms' });
+    saveData({ ...loadData(), worldClock: '第 9 日', modules: [{ id: 'z', title: 'Z', remainingTurns: 1, lifecycleState: 'ready' }] });
+    snapshot('再拍一张');
+    saveData({ ...loadData(), worldClock: '第 99 日', modules: [] });
+    const restored = restoreLatestSnapshot();
+    ok('能还原到上一张快照', restored && restored.worldClock !== '第 99 日');
+}
+
+/* ------------------------------------------------------------------ 收尾 */
+
+console.log(`\n${'-'.repeat(46)}`);
+console.log(`通过 ${pass} 项，失败 ${fail} 项`);
+if (fail) {
+    console.log('失败项：');
+    for (const f of failures) console.log(`  - ${f}`);
+    process.exitCode = 1;
+}

@@ -1,0 +1,10 @@
+{
+  "name": "st-parallel-world",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "独立的 SillyTavern「平行世界」后台世界模拟扩展。这个 package.json 只用于让 Node 以 ESM 方式跑测试，酒馆本身不读它。",
+  "scripts": {
+    "test": "node tests/run-tests.mjs"
+  }
+}
