@@ -12,6 +12,16 @@
 
 ## 一、安装
 
+**方式 A：从 GitHub 装（推荐，能收到更新）**
+
+酒馆 → 顶栏「扩展」（拼图图标）→ **Install Extension** → 填：
+
+```
+https://github.com/zyc0711www0708/parallel-world
+```
+
+**方式 B：手动放文件夹**
+
 把整个文件夹放到下面任一位置，文件夹名随意（建议就叫 `parallel-world`）：
 
 ```
