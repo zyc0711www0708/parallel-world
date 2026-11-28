@@ -23,7 +23,13 @@
                 chatMetadata,
                 name1: '你',
                 name2: '角色',
-                characters: [{ name: '角色', avatar: 'x.png' }],
+                characters: [{
+                    name: '角色',
+                    avatar: 'x.png',
+                    // 角色卡里带一套历法，事件时间应该照这个写（不是"入夜"这种笼统词）
+                    description: '这是一个斗罗历2888年的世界，魂师与魂兽并存。',
+                    scenario: '斗罗历2888年12月5日，你在史莱克学院。',
+                }],
                 characterId: 0,
                 chatId: 'harness - 2026-01-01@00h00m00s',
                 maxContext: 32000,
@@ -66,9 +72,8 @@
                     if (window.__slowGenerate) {
                         await new Promise(r => setTimeout(r, window.__slowGenerate));
                     }
-                    // 时间故意用正文式说法（入夜 / 入夜后不久），不用「第三日 傍晚」那种
-                    // 自编历法 —— 后者现在会被 looksLikeInventedCalendar 挡掉，测不出东西
-                    return '{"generation_thought":"harness","world_clock":"入夜","global_state":{"title":"哈内斯镇","detail":"测试用"},"modules":[{"id":"new-1","type":"event","title":"集市开张","detail":"镇中央搭起了棚子。","occurred_at":"入夜后不久","current_location":"东市集三层茶楼","impact_level":"mid","remaining_turns":3}],"npcs":[{"name":"铁匠","location":"铁匠铺","current_thought":"今天该打把刀"}],"npc_relations":[],"inject_summary":{"global_summary":"镇上很热闹","module_summaries":[]}}';
+                    // 时间用角色卡里的历法写全（斗罗历2888年…），不是"入夜"这种笼统词
+                    return '{"generation_thought":"harness","world_clock":"斗罗历2888年12月5日下午2点20分","global_state":{"title":"哈内斯镇","detail":"测试用"},"modules":[{"id":"new-1","type":"event","title":"集市开张","detail":"镇中央搭起了棚子。","occurred_at":"斗罗历2888年12月5日下午2点15分","current_location":"东市集三层茶楼","impact_level":"mid","remaining_turns":3}],"npcs":[{"name":"铁匠","location":"铁匠铺","current_thought":"今天该打把刀"}],"npc_relations":[],"inject_summary":{"global_summary":"镇上很热闹","module_summaries":[]}}';
                 },
                 async generateQuietPrompt() {
                     return '{}';
@@ -460,7 +465,7 @@
                 clickTab('ev');
                 await new Promise(r => setTimeout(r, 150));
                 const evTxt = document.querySelector('#pw-body')?.textContent || '';
-                verdict.push(/入夜后不久/.test(evTxt) && /东市集三层茶楼/.test(evTxt)
+                verdict.push(/斗罗历2888年12月5日下午2点15分/.test(evTxt) && /东市集三层茶楼/.test(evTxt)
                     ? '事件卡显示时间地点=过'
                     : `事件卡显示时间地点=败(文字=${evTxt.slice(0, 240)})`);
 

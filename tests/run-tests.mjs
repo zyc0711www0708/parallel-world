@@ -8,7 +8,7 @@ import { normalizeConfig, DEFAULT_CONFIG } from '../lib/config.js';
 import { extractJson, shapeResult, normalizeImpact, clampProgress } from '../lib/parse.js';
 import { advanceTurn, applyResult, effectiveImpact, looksLikeInventedCalendar, missingSlotCount, sortForInject } from '../lib/engine.js';
 import { buildInjectText, applyInject, INJECT_KEY } from '../lib/inject.js';
-import { buildAdvancePrompt, buildSinglePrompt, narrativeAnchors, stripExclusionTags } from '../lib/prompt.js';
+import { buildAdvancePrompt, buildSinglePrompt, stripExclusionTags, worldClues } from '../lib/prompt.js';
 import { ensureSchedule, shouldRoll, rollDie, recordRoll, decayDice } from '../lib/dice.js';
 import * as think from '../lib/think.js';
 import { loadData, saveData, clearData, isDataEmpty, snapshot, restoreLatestSnapshot } from '../lib/store.js';
@@ -295,35 +295,63 @@ group('提示词层 prompt.js');
         return b5.prompt.includes('发生时间：入夜后不久') && b5.prompt.includes('地点：茶楼');
     })());
 
-    // 时间地点跟着正文走 —— 抽不出锚点，模型就会自己编历法
-    const anchorChat = [
-        { is_user: false, name: '角色', mes: '入夜之后，城南渡口的灯亮了起来。' },
-        { is_user: true, mes: '那我们去明德堂看看。' },
-        { is_user: false, name: '角色', mes: '明德堂的门已经关了，只有街口茶棚还开着。' },
-    ];
-    installFakeST({ chat: anchorChat });
-    const anchors = narrativeAnchors(globalThis.SillyTavern.getContext(), normalizeConfig({ chatHistoryLimit: 10 }));
-    ok('从正文抽出时间词', anchors.times.includes('入夜'), `实得 ${JSON.stringify(anchors.times)}`);
-    ok('从正文抽出地名', anchors.places.includes('城南渡口'), `实得 ${JSON.stringify(anchors.places)}`);
-    ok('抽出多个地名', anchors.places.length >= 2, `实得 ${JSON.stringify(anchors.places)}`);
+    // 世界时间要按角色卡里的历法写（斗罗历2888年12月5日下午2点15分那种），不是我们列的时间词
+    const cardCtx = {
+        chat: [
+            { is_user: false, name: '角色', mes: '斗罗历2888年12月5日下午2点15分，城南渡口的灯亮了起来。' },
+            { is_user: true, mes: '那我们去明德堂看看。' },
+            { is_user: false, name: '角色', mes: '明德堂的门已经关了，只有街口茶棚还开着。' },
+        ],
+        characters: [{
+            name: '角色',
+            description: '这是一个斗罗历2888年的世界。',
+            personality: '',
+            scenario: '斗罗历2888年12月5日，你在史莱克学院。',
+        }],
+        characterId: 0,
+    };
+    installFakeST(cardCtx);
+    const clues = worldClues(globalThis.SillyTavern.getContext(), normalizeConfig({ chatHistoryLimit: 10 }));
+    ok('从角色卡/正文抽出完整历法样例',
+        clues.clocks.some(c => /斗罗历\s*2888\s*年/.test(c)),
+        `实得 ${JSON.stringify(clues.clocks)}`);
+    ok('抽出的历法带钟点',
+        clues.clocks.some(c => /\d+\s*[点時时]/.test(c) || /[:：]\s*\d{2}/.test(c)),
+        `实得 ${JSON.stringify(clues.clocks)}`);
+    ok('从正文抽出地名', clues.places.includes('城南渡口'), `实得 ${JSON.stringify(clues.places)}`);
+    ok('历法样例收敛成最完整的一条',
+        clues.clocks.length === 1 && clues.clocks[0].includes('斗罗历2888年12月5日下午2点15分'),
+        `实得 ${JSON.stringify(clues.clocks)}`);
 
     const pick = buildAdvancePrompt(normalizeConfig({}), data, globalThis.SillyTavern.getContext(), { slots: 1 });
-    ok('提示词里有"正文里的时间地点线索"段', pick.prompt.includes('【正文里的时间地点线索'));
-    ok('提示词里带上正文时间词', pick.prompt.includes('时间说法：') && pick.prompt.includes('入夜'));
-    ok('提示词里带上正文地名', pick.prompt.includes('地名：') && pick.prompt.includes('城南渡口'));
-    ok('系统提示禁止自编历法', pick.systemPrompt.includes('绝对不要自己编历法'));
+    ok('提示词里有"世界时间怎么写"段', pick.prompt.includes('【世界时间怎么写'));
+    ok('提示词里摆出历法样例', pick.prompt.includes('斗罗历2888年'));
+    ok('提示词要求写全年月日', pick.systemPrompt.includes('年、月、日'));
+    ok('提示词说明平行世界与主线同一时刻', pick.systemPrompt.includes('同一时刻'));
+    ok('提示词带上地名', pick.prompt.includes('城南渡口'));
+    ok('JSON 规格里 world_clock 要求写全历法',
+        pick.systemPrompt.includes('必须用这套世界观的历法写全'));
+    ok('JSON 规格里 occurred_at 要求同套历法',
+        pick.systemPrompt.includes('用和 world_clock 同一套历法写全'));
 
-    // 正文完全没有时间/地名线索时，不能瞎编，只能回退到模糊说法
+    // 角色卡里没历法时，不能写死成"傍晚"这种笼统说法，要模型按世界观自己定一套
     installFakeST({ chat: [{ is_user: false, name: '角色', mes: '他点了点头，没有再说话。' }] });
-    const noAnchor = narrativeAnchors(globalThis.SillyTavern.getContext(), normalizeConfig({}));
-    ok('抽不到线索时返回空', noAnchor.times.length === 0 && noAnchor.places.length === 0);
-    const noAnchorPrompt = buildAdvancePrompt(normalizeConfig({}), data, globalThis.SillyTavern.getContext(), { slots: 1 });
-    ok('没有线索时提示用模糊说法', noAnchorPrompt.systemPrompt.includes('没找到明确的时间或地名'));
+    const noClue = worldClues(globalThis.SillyTavern.getContext(), normalizeConfig({}));
+    ok('抽不到历法时返回空', noClue.clocks.length === 0 && noClue.places.length === 0);
+    const noCluePrompt = buildAdvancePrompt(normalizeConfig({}), data, globalThis.SillyTavern.getContext(), { slots: 1 });
+    ok('没线索时让模型按世界观自己定历法',
+        noCluePrompt.systemPrompt.includes('按世界观自己判断该用哪套历法'));
+    ok('没线索时也要求写全不写笼统词',
+        noCluePrompt.systemPrompt.includes('不要只写「傍晚」「入夜」'));
 
-    // 旧存档里的自编历法要被挡住，不能继续传染给模型
-    const legacyClock = buildAdvancePrompt(normalizeConfig({}), { ...data, worldClock: '第 4 日 清晨' }, globalThis.SillyTavern.getContext(), { slots: 0 });
-    ok('旧历法时间不进提示词', !legacyClock.prompt.includes('第 4 日 清晨'));
-    ok('旧历法时间给出作废提示', legacyClock.prompt.includes('已作废'));
+    // 「第3日」在有些世界观里就是正常写法，不能一律作废
+    const dayCountClock = buildAdvancePrompt(normalizeConfig({}), { ...data, worldClock: '第 4 日 清晨' }, globalThis.SillyTavern.getContext(), { slots: 0 });
+    ok('角色卡没有真历法时，第N日原样保留', dayCountClock.prompt.includes('第 4 日 清晨'));
+
+    // 但角色卡里有真历法（带年月日）时，旧的"第N日"记录就明显对不上，要提示作废
+    installFakeST(cardCtx);
+    const conflict = buildAdvancePrompt(normalizeConfig({}), { ...data, worldClock: '第 4 日 清晨' }, globalThis.SillyTavern.getContext(), { slots: 0 });
+    ok('角色卡有真历法时，第N日记录被标作废', conflict.prompt.includes('已作废'));
 }
 
 /* ------------------------------------------------------------------ 5 骰子 */
