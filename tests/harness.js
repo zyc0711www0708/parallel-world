@@ -66,7 +66,7 @@
                     if (window.__slowGenerate) {
                         await new Promise(r => setTimeout(r, window.__slowGenerate));
                     }
-                    return '{"generation_thought":"harness","world_clock":"第一日 清晨","global_state":{"title":"哈内斯镇","detail":"测试用"},"modules":[{"id":"new-1","type":"event","title":"集市开张","detail":"镇中央搭起了棚子。","impact_level":"mid","remaining_turns":3}],"npcs":[{"name":"铁匠","location":"铁匠铺","current_thought":"今天该打把刀"}],"npc_relations":[],"inject_summary":{"global_summary":"镇上很热闹","module_summaries":[]}}';
+                    return '{"generation_thought":"harness","world_clock":"第一日 清晨","global_state":{"title":"哈内斯镇","detail":"测试用"},"modules":[{"id":"new-1","type":"event","title":"集市开张","detail":"镇中央搭起了棚子。","occurred_at":"第三日 傍晚","current_location":"东市集三层茶楼","impact_level":"mid","remaining_turns":3}],"npcs":[{"name":"铁匠","location":"铁匠铺","current_thought":"今天该打把刀"}],"npc_relations":[],"inject_summary":{"global_summary":"镇上很热闹","module_summaries":[]}}';
                 },
                 async generateQuietPrompt() {
                     return '{}';
@@ -338,6 +338,129 @@
                 const toastAfter = !!toastEl && toastEl.classList.contains('pw-hidden');
                 lines.push(`跑完后提示条=${toastAfter ? '已隐藏' : '还在'}`);
                 verdict.push(toastAfter ? '跑完自动消失=过' : '跑完自动消失=败');
+
+                /* ---- 世界图：关掉再打开还能不能画 ----
+                 * 用户报的 bug：关掉世界图再打开，无论推进多少次都是一片空白。
+                 * 根因是 render() 每次重建 innerHTML，旧的世界图对象还绑着已经脱离 DOM 的旧画布，
+                 * mountGraph 只判断「对象在不在」就 refresh()，于是画在废画布上。
+                 * 断言办法：数当前画布上有多少个不透明像素。画在废画布上 → 当前画布全是 0。
+                 */
+                function canvasInk() {
+                    const all = [...document.querySelectorAll('canvas')];
+                    const c = document.querySelector('#pw-graph-canvas');
+                    if (!c) return { exists: false, ink: 0, w: 0, h: 0, canvases: all.length };
+                    const g = c.getContext('2d');
+                    let ink = 0;
+                    let selfCheck = false;
+                    try {
+                        const d = g.getImageData(0, 0, c.width, c.height).data;
+                        for (let i = 3; i < d.length; i += 4) if (d[i] > 8) ink++;
+                        // 自检：自己涂一个像素再读回来。读不回来说明 getImageData 本身有问题，
+                        // 不能把 ink=0 当成「没画」。
+                        g.save();
+                        g.fillStyle = '#ff0000';
+                        g.fillRect(0, 0, 2, 2);
+                        const d2 = g.getImageData(0, 0, 1, 1).data;
+                        selfCheck = d2[3] > 200;
+                        g.restore();
+                    } catch {
+                        ink = -1;
+                    }
+                    return {
+                        exists: true,
+                        ink,
+                        selfCheck,
+                        w: c.width,
+                        h: c.height,
+                        canvases: all.length,
+                        connected: c.isConnected,
+                    };
+                }
+
+                // 页签按钮每次 render() 都会重建，旧节点会失效，必须每次现查。
+                function clickTab(name) {
+                    const b = [...document.querySelectorAll('.pw-rail-btn')].find(x => x.dataset.tab === name);
+                    if (b) b.click();
+                }
+
+                // 先确保世界图是开着的
+                clickTab('cfg');
+                await new Promise(r => setTimeout(r, 120));
+                // 用真点击而不是「改 checked + 派发 change」：产品的勾选框走 click 委派
+                // （原生 click 会先翻转 checked 再冒泡），只派发 change 是模拟不出用户操作的。
+                let gEnable = document.querySelector('[data-act="graph-enable"]');
+                if (gEnable && !gEnable.checked) {
+                    gEnable.click();
+                    await new Promise(r => setTimeout(r, 150));
+                }
+                // 切到世界图，先记住正常打开时的墨迹量
+                clickTab('graph');
+                await new Promise(r => setTimeout(r, 300));
+                const inkOn = canvasInk();
+                lines.push(`世界图·正常 ${inkOn.exists ? `${inkOn.w}x${inkOn.h} 墨迹=${inkOn.ink}` : '画布不存在'}`);
+                verdict.push(inkOn.exists && inkOn.w > 0 && inkOn.ink > 0 ? '世界图正常绘制=过' : `世界图正常绘制=败(${JSON.stringify(inkOn)})`);
+
+                // 关掉世界图（在设置页勾掉，此时 tab 是 cfg，不会经过 mountGraph 的清理分支）
+                clickTab('cfg');
+                await new Promise(r => setTimeout(r, 120));
+                gEnable = document.querySelector('[data-act="graph-enable"]');
+                if (gEnable) {
+                    gEnable.click();
+                    await new Promise(r => setTimeout(r, 150));
+                }
+                clickTab('graph');
+                await new Promise(r => setTimeout(r, 200));
+                const closeHint = document.querySelector('#pw-body')?.textContent || '';
+                lines.push(`关掉世界图后=${/被关掉了/.test(closeHint) ? '显示提示' : '没有提示'}`);
+                verdict.push(/被关掉了/.test(closeHint) ? '关掉后显示提示=过' : '关掉后显示提示=败');
+
+                // 再打开 —— 这一步就是用户踩的坑
+                clickTab('cfg');
+                await new Promise(r => setTimeout(r, 120));
+                gEnable = document.querySelector('[data-act="graph-enable"]');
+                if (gEnable) {
+                    gEnable.click();
+                    await new Promise(r => setTimeout(r, 150));
+                }
+                clickTab('graph');
+                await new Promise(r => setTimeout(r, 300));
+                const inkBack = canvasInk();
+                lines.push(`世界图·关掉再打开 ${inkBack.exists ? `${inkBack.w}x${inkBack.h} 墨迹=${inkBack.ink}` : '画布不存在'}`);
+                verdict.push(inkBack.exists && inkBack.w > 0 && inkBack.ink > 0
+                    ? '关掉再打开还能画=过'
+                    : `关掉再打开还能画=败(${JSON.stringify(inkBack)})`);
+
+                /* ---- 设置页：事件写法 / 角色写法 必须分开 ---- */
+                clickTab('cfg');
+                await new Promise(r => setTimeout(r, 150));
+                const cfgTxt = document.querySelector('#pw-body')?.textContent || '';
+                const hasEventCard = /事件写法/.test(cfgTxt) && /advanceCount|单次最多推进/.test(cfgTxt);
+                const hasNpcCard = /角色写法/.test(cfgTxt) && !!document.querySelector('[data-set="cfg:npcUpdateCount"]');
+                const hasEventGuide = !!document.querySelector('[data-set="cfg:eventGuide"]');
+                const hasNpcGuide = !!document.querySelector('[data-set="cfg:npcGuide"]');
+                verdict.push(hasEventCard && hasNpcCard && hasEventGuide && hasNpcGuide
+                    ? '设置页事件/角色分开=过'
+                    : `设置页事件/角色分开=败(事件卡=${hasEventCard} 角色卡=${hasNpcCard} 事件要求框=${hasEventGuide} 角色要求框=${hasNpcGuide})`);
+                // 「单次推进条数」只属于事件卡：确认它不在角色卡里
+                const evCardText = (() => {
+                    const cards = [...document.querySelectorAll('.pw-card')];
+                    return cards.find(c => /事件写法/.test(c.textContent))?.textContent || '';
+                })();
+                const npcCardText = (() => {
+                    const cards = [...document.querySelectorAll('.pw-card')];
+                    return cards.find(c => /角色写法/.test(c.textContent))?.textContent || '';
+                })();
+                verdict.push(/推进/.test(evCardText) && !/推进/.test(npcCardText)
+                    ? '推进条数只在事件卡=过'
+                    : `推进条数只在事件卡=败(事件卡含推进=${/推进/.test(evCardText)} 角色卡含推进=${/推进/.test(npcCardText)})`);
+
+                /* ---- 事件卡要显示时间与地点 ---- */
+                clickTab('ev');
+                await new Promise(r => setTimeout(r, 150));
+                const evTxt = document.querySelector('#pw-body')?.textContent || '';
+                verdict.push(/第三日 傍晚/.test(evTxt) && /东市集三层茶楼/.test(evTxt)
+                    ? '事件卡显示时间地点=过'
+                    : `事件卡显示时间地点=败(文字=${evTxt.slice(0, 240)})`);
 
                 lines.unshift(`harness: ${verdict.join(' ')}｜${ok.join(' + ')}`);
                 lines.push(`错误：${errors.length ? errors.join(' | ') : '无'}`);

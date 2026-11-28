@@ -8,7 +8,7 @@ import { normalizeConfig, DEFAULT_CONFIG } from '../lib/config.js';
 import { extractJson, shapeResult, normalizeImpact, clampProgress } from '../lib/parse.js';
 import { advanceTurn, applyResult, effectiveImpact, missingSlotCount, sortForInject } from '../lib/engine.js';
 import { buildInjectText, applyInject, INJECT_KEY } from '../lib/inject.js';
-import { buildAdvancePrompt, stripExclusionTags } from '../lib/prompt.js';
+import { buildAdvancePrompt, buildSinglePrompt, stripExclusionTags } from '../lib/prompt.js';
 import { ensureSchedule, shouldRoll, rollDie, recordRoll, decayDice } from '../lib/dice.js';
 import * as think from '../lib/think.js';
 import { loadData, saveData, clearData, isDataEmpty, snapshot, restoreLatestSnapshot } from '../lib/store.js';
@@ -134,6 +134,45 @@ group('引擎层 engine.js');
 
     ok('缺几个事件能算出来', missingSlotCount({ modules: [{ remainingTurns: 2, lifecycleState: 'ready' }] }, normalizeConfig({ moduleCount: 6 })) === 5);
     ok('注入排序把高影响放后面', sortForInject([{ impactLevel: 'high' }, { impactLevel: 'low' }])[0].impactLevel === 'low');
+
+    // 单次推进数量上限（advanceCount）
+    const capData = { turn: 0, modules: [
+        { id: 'e1', title: '旧一', remainingTurns: 3, lifecycleState: 'ready' },
+        { id: 'e2', title: '旧二', remainingTurns: 3, lifecycleState: 'ready' },
+        { id: 'e3', title: '旧三', remainingTurns: 3, lifecycleState: 'ready' },
+    ], npcs: [], npcRelations: [], inject: { globalSummary: '', moduleSummaries: [] }, factionReputation: {}, globalState: { title: '', detail: '' }, worldClock: '' };
+    const capShaped = shapeResult({ modules: [
+        { id: 'e1', title: '旧一', current_state: '动了一' },
+        { id: 'e2', title: '旧二', current_state: '动了二' },
+        { id: 'e3', title: '旧三', current_state: '动了三' },
+    ] });
+    const capRes = applyResult(capData, capShaped, normalizeConfig({ advanceCount: 2, moduleCount: 6 }));
+    const moved = capData.modules.filter(m => /动了/.test(m.currentState || '')).length;
+    ok('advanceCount 限制单次推进条数', moved === 2, `实得 ${moved}`);
+    ok('超出的那条给出提示', capRes.warnings.some(w => w.includes('推进上限')));
+    ok('不设上限时全部推进', (() => {
+        const d = JSON.parse(JSON.stringify(capData));
+        d.modules.forEach(m => { m.currentState = ''; });
+        applyResult(d, shapeResult({ modules: [{ id: 'e1', title: '旧一', current_state: 'x' }, { id: 'e2', title: '旧二', current_state: 'x' }, { id: 'e3', title: '旧三', current_state: 'x' }] }), normalizeConfig({ advanceCount: 0, moduleCount: 6 }));
+        return d.modules.filter(m => m.currentState === 'x').length === 3;
+    })());
+
+    // 角色更新数量上限（npcUpdateCount）
+    const npcData = { turn: 0, modules: [], npcs: [], npcRelations: [], inject: { globalSummary: '', moduleSummaries: [] }, factionReputation: {}, globalState: { title: '', detail: '' }, worldClock: '' };
+    const npcShaped = shapeResult({ npcs: [{ name: 'A' }, { name: 'B' }, { name: 'C' }, { name: 'D' }] });
+    const npcRes = applyResult(npcData, npcShaped, normalizeConfig({ npcUpdateCount: 2 }));
+    ok('npcUpdateCount 限制写入角色数', npcData.npcs.length === 2, `实得 ${npcData.npcs.length}`);
+    ok('角色超限给出提示', npcRes.warnings.some(w => w.includes('角色更新上限')));
+
+    // 事件时间字段
+    const timeData = { turn: 0, modules: [], npcs: [], npcRelations: [], inject: { globalSummary: '', moduleSummaries: [] }, factionReputation: {}, globalState: { title: '', detail: '' }, worldClock: '' };
+    applyResult(timeData, shapeResult({ modules: [{ id: 't1', title: '带时间', occurred_at: '第3日 傍晚', current_location: '东市集茶楼' }] }), normalizeConfig({}));
+    ok('occurred_at 被解析并保存', timeData.modules[0].occurredAt === '第3日 傍晚', `实得 ${timeData.modules[0].occurredAt}`);
+    ok('current_location 被保存', timeData.modules[0].currentLocation === '东市集茶楼');
+    const keepData = { turn: 0, modules: [{ id: 't1', title: '带时间', occurredAt: '第3日 傍晚', currentLocation: '东市集茶楼', remainingTurns: 3, lifecycleState: 'ready' }], npcs: [], npcRelations: [], inject: { globalSummary: '', moduleSummaries: [] }, factionReputation: {}, globalState: { title: '', detail: '' }, worldClock: '' };
+    applyResult(keepData, shapeResult({ modules: [{ id: 't1', title: '带时间', current_state: '继续' }] }), normalizeConfig({}));
+    ok('模型没给时间时旧时间不被清空', keepData.modules[0].occurredAt === '第3日 傍晚');
+    ok('模型没给地点时旧地点不被清空', keepData.modules[0].currentLocation === '东市集茶楼');
 }
 
 /* ------------------------------------------------------------------ 3 注入 */
@@ -217,6 +256,35 @@ group('提示词层 prompt.js');
     const cfgNoSlots = normalizeConfig({ chatHistoryLimit: 10 });
     const b2 = buildAdvancePrompt(cfgNoSlots, data, globalThis.SillyTavern.getContext(), { slots: 0 });
     ok('名额为 0 时要求不新增', b2.prompt.includes('不新增事件'));
+
+    // 事件／角色两套写法分开
+    const split = normalizeConfig({ eventGuide: '事件专属要求ABC', npcGuide: '角色专属要求XYZ', userGuide: '通用要求QQQ' });
+    const b3 = buildAdvancePrompt(split, data, globalThis.SillyTavern.getContext(), { slots: 1 });
+    ok('系统提示有【事件怎么写】段', b3.systemPrompt.includes('【事件怎么写】'));
+    ok('系统提示有【角色怎么写】段', b3.systemPrompt.includes('【角色怎么写】'));
+    ok('事件专属要求出现', b3.systemPrompt.includes('事件专属要求ABC'));
+    ok('角色专属要求出现', b3.systemPrompt.includes('角色专属要求XYZ'));
+    ok('通用要求出现', b3.systemPrompt.includes('通用要求QQQ'));
+    ok('事件段和角色段是分开的两块', (() => {
+        const evIdx = b3.systemPrompt.indexOf('【事件怎么写】');
+        const npcIdx = b3.systemPrompt.indexOf('【角色怎么写】');
+        return evIdx >= 0 && npcIdx > evIdx && b3.systemPrompt.slice(evIdx, npcIdx).includes('事件专属要求ABC')
+            && !b3.systemPrompt.slice(evIdx, npcIdx).includes('角色专属要求XYZ');
+    })());
+    ok('JSON 结构里要求 occurred_at', b3.systemPrompt.includes('"occurred_at"'));
+    ok('JSON 结构里 detail 要求交代时间地点', b3.systemPrompt.includes('什么时候、在什么地方'));
+    ok('世界状态里带上事件时间', (() => {
+        const d2 = { ...data, modules: [{ id: 'a', title: '旧', occurredAt: '第3日 傍晚', currentLocation: '茶楼', remainingTurns: 2, lifecycleState: 'ready', currentState: '状态' }] };
+        const b4 = buildAdvancePrompt(split, d2, globalThis.SillyTavern.getContext(), { slots: 0 });
+        return b4.prompt.includes('时间：第3日 傍晚') && b4.prompt.includes('地点：茶楼');
+    })());
+    ok('advanceCount 会写进提示词', normalizeConfig({ advanceCount: 3 }).advanceCount === 3
+        && buildAdvancePrompt(normalizeConfig({ advanceCount: 3 }), data, globalThis.SillyTavern.getContext(), { slots: 0 }).systemPrompt.includes('最多推进 3 条'));
+    ok('单条推进提示里带时间地点', (() => {
+        const d3 = { ...data, modules: [{ id: 'a', title: '旧', occurredAt: '第3日 傍晚', currentLocation: '茶楼', remainingTurns: 2, lifecycleState: 'ready', currentState: '状态' }] };
+        const b5 = buildSinglePrompt(split, d3, globalThis.SillyTavern.getContext(), 'a');
+        return b5.prompt.includes('发生时间：第3日 傍晚') && b5.prompt.includes('地点：茶楼');
+    })());
 }
 
 /* ------------------------------------------------------------------ 5 骰子 */
