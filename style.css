@@ -82,6 +82,10 @@
 
 #pw-launcher.pw-alert { border-color: #ef4444; box-shadow: 0 0 0 2px rgba(239, 68, 68, .25), 0 6px 20px rgba(0, 0, 0, .45); }
 
+/* 推进中：面板收起来了也能看出它在跑 */
+#pw-launcher.pw-busy { border-color: #0ea5e9; box-shadow: 0 0 0 2px rgba(14, 165, 233, .28), 0 6px 20px rgba(0, 0, 0, .45); }
+#pw-launcher.pw-busy span { animation: pw-spin 1.4s linear infinite; display: inline-block; }
+
 #pw-panel {
     position: fixed;
     left: 40px;
@@ -160,6 +164,71 @@
 }
 
 .pw-icon-btn:hover { background: #1e293b; color: #e2e8f0; }
+
+/* 推进中的高亮提示条。
+   浮在面板顶部、盖在页签下面一点的位置，不占布局空间 —— 所以推进结束隐藏时，
+   下面的内容不会跳一下。 */
+#pw-toast {
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    top: 44px;
+    z-index: 6;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 10px;
+    border-radius: 9px;
+    background: linear-gradient(135deg, #1d4ed8, #0ea5e9);
+    color: #f8fbff;
+    font-size: 12.5px;
+    box-shadow: 0 6px 20px rgba(14, 165, 233, .38);
+    animation: pw-toast-in .18s ease;
+    pointer-events: auto;
+}
+
+#pw-toast.pw-hidden { display: none; }
+
+#pw-toast .pw-toast-spin {
+    width: 13px;
+    height: 13px;
+    flex: 0 0 auto;
+    border: 2px solid rgba(255, 255, 255, .35);
+    border-top-color: #fff;
+    border-radius: 50%;
+    animation: pw-spin .8s linear infinite;
+}
+
+#pw-toast .pw-toast-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#pw-toast .pw-toast-close {
+    flex: 0 0 auto;
+    background: rgba(255, 255, 255, .18);
+    border: none;
+    color: #fff;
+    width: 20px;
+    height: 20px;
+    line-height: 1;
+    border-radius: 50%;
+    cursor: pointer;
+    font-size: 12px;
+    padding: 0;
+}
+
+#pw-toast .pw-toast-close:hover { background: rgba(255, 255, 255, .34); }
+
+@keyframes pw-spin { to { transform: rotate(360deg); } }
+
+@keyframes pw-toast-in {
+    from { opacity: 0; transform: translateY(-6px); }
+    to { opacity: 1; transform: none; }
+}
 
 #pw-rail {
     display: flex;

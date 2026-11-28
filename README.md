@@ -134,6 +134,9 @@ setExtensionPrompt('pw_ext_parallel_world', text, position, depth, false, role, 
 - [ ] 每个「启用 X」都是**滑动的圆角小滑块**，不是整行宽的空框
 - [ ] ⛶ 全屏按钮能进能出，退出全屏后尺寸回到原样（不会再缩成一个小方块）
 - [ ] 点开面板，七个页签都能切
+- [ ] 推进世界时顶部出现**蓝色高亮提示条**（带转圈），跑完自动消失；点提示条右边的 ✕ 能提前收起，但推进不会被打断
+- [ ] 面板收起时悬浮球会跟着转圈变蓝，一眼能看出还在推进
+- [ ] 设置里「拉取模型列表」之后，用「从拉到的列表里选」可以**连续换好几次**（不用手动先把模型名删掉）
 - [ ] 推进一次世界：进度条/耗时显示正常，事件列表有东西
 - [ ] 注入预览有内容，且下一次生成时模型真的「知道」后台发生了什么
 - [ ] 掷一次骰，记录进列表，世界图节点颜色变化
@@ -166,10 +169,13 @@ parallel-world/
 │   └── ui.js              悬浮面板与七个页签
 ├── tests/
 │   ├── run-tests.mjs      95 条纯逻辑断言
-│   ├── harness.html       冒烟页：假酒馆上下文里挂真界面
+│   ├── harness.html       冒烟页：假酒馆上下文里挂真界面（`?script=1&fresh=1&models=1` 跑脚本化断言）
+│   ├── harness.js         冒烟页的假酒馆上下文与断言
 │   ├── mobile-frame.html  手机视口包装页（390×780 iframe，媒体查询真生效）
 │   ├── mech-frame.html    定位机制对照：带酒馆样式 vs 不带，验 bottom/top 谁算得对
-│   ├── locate-frame.html  真扩展代码 + 酒馆真样式，量悬浮球在不在视口内
+│   ├── mech-probe.js      上面那页的定位探针
+│   ├── locate-real.html   真扩展代码 + 酒馆真样式，量悬浮球在不在视口内
+│   ├── locate-frame.html  上面那页的 390×780 iframe 包装
 │   └── fetch-st-css.ps1   下载酒馆自己的 CSS（复现用，不随仓库分发）
 └── package.json           只为让 Node 按 ESM 跑，酒馆不读它
 ```
@@ -180,14 +186,17 @@ parallel-world/
 node tests/run-tests.mjs
 ```
 
-浏览器端验证（悬浮球定位、开关形状、页签溢出）：
+浏览器端验证（悬浮球定位、开关形状、页签溢出、两次下拉连选、推进提示条）：
 
 ```bash
 powershell -ExecutionPolicy Bypass -File tests/fetch-st-css.ps1   # 只需跑一次
 python -m http.server 8793 --bind 127.0.0.1 --directory .
 # 打开 http://127.0.0.1:8793/tests/locate-frame.html
 # 打开 http://127.0.0.1:8793/tests/mech-frame.html
+# 打开 http://127.0.0.1:8793/tests/harness.html?script=1&fresh=1&models=1
 ```
+
+`?fresh=1` 会先清掉所有 `pw_` 开头的本地记录（否则上一轮存下的糟糕尺寸会污染断言）；`?models=1` 把 `/models` 打桩成两个假模型，用来验证「拉取 → 下拉连选」。
 
 `package.json` 只是为了让 Node 把这些文件当 ESM 跑（没有它 `import` 直接报错），酒馆不读它。
 
@@ -212,4 +221,5 @@ python -m http.server 8793 --bind 127.0.0.1 --directory .
 - 不写世界书、不与任何其他子系统联动（这是刻意的）。
 - 自定义接口受浏览器跨域限制，服务端不放行就用不了。
 - 模型偶尔会返回解析不了的 JSON，扩展会自动重试一次；还不行就在面板上显示原始开头。
+- **已知未修**：如果上游直接把请求拒了（内容审核，例如 Gemini 的 `PROHIBITED_CONTENT`），拿回来的是一段拒绝说明而不是 JSON，现在会被误判成「JSON 格式错」。见下一节。
 - 数据存在聊天里，**删了这个聊天，这个世界也就没了**（可以先在总览页拍快照，但快照同样存在聊天里）。

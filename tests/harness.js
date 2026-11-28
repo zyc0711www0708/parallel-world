@@ -62,6 +62,10 @@
                     return '';
                 },
                 async generateRaw() {
+                    // __slowGenerate = 毫秒数：用来让「推进中」的状态持续够久，方便断言提示条
+                    if (window.__slowGenerate) {
+                        await new Promise(r => setTimeout(r, window.__slowGenerate));
+                    }
                     return '{"generation_thought":"harness","world_clock":"第一日 清晨","global_state":{"title":"哈内斯镇","detail":"测试用"},"modules":[{"id":"new-1","type":"event","title":"集市开张","detail":"镇中央搭起了棚子。","impact_level":"mid","remaining_turns":3}],"npcs":[{"name":"铁匠","location":"铁匠铺","current_thought":"今天该打把刀"}],"npc_relations":[],"inject_summary":{"global_summary":"镇上很热闹","module_summaries":[]}}';
                 },
                 async generateQuietPrompt() {
@@ -112,6 +116,27 @@
     const scripted = params.get('script') === '1';
     // open=1：启动后自动点一次悬浮球，用来检查「面板打开时球还在不在、能不能点」
     const autoOpen = params.get('open') === '1';
+
+    // models=1：把 fetch 换成一个假的 /models 接口，用来验证「拉取 → 下拉选择」这条路。
+    // 真浏览器里跨域会被拦，所以只能在这里打桩。
+    if (params.get('models') === '1') {
+        const realFetch = window.fetch.bind(window);
+        window.fetch = async (url, opts) => {
+            if (/\/models(\?|$)/i.test(String(url))) {
+                return {
+                    ok: true,
+                    status: 200,
+                    async json() {
+                        return { data: [{ id: 'test-model-alpha' }, { id: 'test-model-beta' }] };
+                    },
+                    async text() {
+                        return '{"data":[{"id":"test-model-alpha"},{"id":"test-model-beta"}]}';
+                    },
+                };
+            }
+            return realFetch(url, opts);
+        };
+    }
 
     // 每次跑都从干净的几何记录开始，否则上一轮累积的坏值会污染这次的断言
     if (params.get('fresh') === '1') {
@@ -236,6 +261,84 @@
                     lines.push(`拉取模型（空地址）：${msg.slice(0, 80)}`);
                     verdict.push(/先填 Base URL/.test(msg) ? '空地址提示=过' : '空地址提示=败');
                 }
+
+                // 拉列表 → 用下拉选模型 → 再选另一个。
+                // 用户实测的 bug：选过一次之后下拉就点不动了，必须先把模型名手动删掉。
+                // 根因是 click 里取值 + 立刻 render() 重建了 <select>，改成 change 事件后不再复现。
+                const baseInput = document.querySelector('[data-set="cfg:customApi.baseUrl"]');
+                if (baseInput) {
+                    baseInput.value = 'http://127.0.0.1:9/v1';
+                    baseInput.dispatchEvent(new Event('change', { bubbles: true }));
+                    await new Promise(r => setTimeout(r, 120));
+                    document.querySelector('[data-act="fetch-models"]')?.click();
+                    await new Promise(r => setTimeout(r, 400));
+
+                    const sel1 = document.querySelector('select[data-act="pick-model"]');
+                    verdict.push(sel1 ? '模型下拉出现=过' : '模型下拉出现=败');
+                    if (sel1) {
+                        sel1.value = 'test-model-alpha';
+                        sel1.dispatchEvent(new Event('change', { bubbles: true }));
+                        await new Promise(r => setTimeout(r, 150));
+                        const afterFirst = document.querySelector('[data-set="cfg:customApi.model"]')?.value || '';
+                        lines.push(`选第一个后模型名=${afterFirst}`);
+
+                        // 关键：第二次选择必须还能生效
+                        const sel2 = document.querySelector('select[data-act="pick-model"]');
+                        const canPickAgain = !!sel2;
+                        if (sel2) {
+                            sel2.value = 'test-model-beta';
+                            sel2.dispatchEvent(new Event('change', { bubbles: true }));
+                            await new Promise(r => setTimeout(r, 150));
+                        }
+                        const afterSecond = document.querySelector('[data-set="cfg:customApi.model"]')?.value || '';
+                        lines.push(`选第二个后模型名=${afterSecond}`);
+
+                        const firstOk = afterFirst === 'test-model-alpha';
+                        const secondOk = canPickAgain && afterSecond === 'test-model-beta';
+                        verdict.push(firstOk && secondOk ? '连续两次下拉选择=过'
+                            : `连续两次下拉选择=败(第一次=${afterFirst},第二次=${afterSecond},下拉还在=${canPickAgain})`);
+                    }
+                }
+
+                // 推进中提示条：出现 → 可点 ✕ 收起 → 跑完自动消失
+                // 注意：上面的用例把「模型来源」改成了自定义接口，推进时会真的去连假地址然后失败，
+                // 提示条根本不会出现。这里必须先改回「跟随当前」，否则测的是别的东西。
+                const apiSelBack = document.querySelector('[data-set="cfg:apiType"]');
+                if (apiSelBack) {
+                    apiSelBack.value = 'current';
+                    apiSelBack.dispatchEvent(new Event('change', { bubbles: true }));
+                    await new Promise(r => setTimeout(r, 150));
+                }
+                const ovTab = [...document.querySelectorAll('.pw-rail-btn')].find(b => b.dataset.tab === 'ov');
+                ovTab.click();
+                await new Promise(r => setTimeout(r, 120));
+                // 总开关默认是关的，推进按钮会 disabled，先打开
+                const enabler = document.querySelector('[data-act="toggle-enable"]');
+                if (enabler && !enabler.checked) {
+                    enabler.checked = true;
+                    enabler.dispatchEvent(new Event('change', { bubbles: true }));
+                    await new Promise(r => setTimeout(r, 150));
+                }
+                window.__slowGenerate = 1500;
+                document.querySelector('[data-act="run"]')?.click();
+                await new Promise(r => setTimeout(r, 350));
+                const toastEl = document.getElementById('pw-toast');
+                const toastShown = !!toastEl && !toastEl.classList.contains('pw-hidden');
+                lines.push(`推进中提示条=${toastShown ? '出现了' : '没出现'}`);
+                verdict.push(toastShown ? '推进提示=过' : '推进提示=败');
+
+                // 主动点 ✕ 收起
+                document.querySelector('[data-act="toast-dismiss"]')?.click();
+                await new Promise(r => setTimeout(r, 120));
+                const toastDismissed = !!toastEl && toastEl.classList.contains('pw-hidden');
+                verdict.push(toastDismissed ? '主动收起提示=过' : '主动收起提示=败');
+
+                // 等它跑完，提示条应自动消失
+                await new Promise(r => setTimeout(r, 1800));
+                const toastAfter = !!toastEl && toastEl.classList.contains('pw-hidden');
+                lines.push(`跑完后提示条=${toastAfter ? '已隐藏' : '还在'}`);
+                verdict.push(toastAfter ? '跑完自动消失=过' : '跑完自动消失=败');
+
                 lines.unshift(`harness: ${verdict.join(' ')}｜${ok.join(' + ')}`);
                 lines.push(`错误：${errors.length ? errors.join(' | ') : '无'}`);
                 status.textContent = lines.join('\n');
