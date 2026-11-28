@@ -130,6 +130,7 @@ setExtensionPrompt('pw_ext_parallel_world', text, position, depth, false, role, 
 - [ ] 设置面板能渲染出来（没渲染出来说明 `settings.html` 路径或宿主容器没找到）
 - [ ] 扩展设置区**只有**总开关和两个按钮（不该再出现 Base URL / API Key / 模型名那组重复输入框）
 - [ ] 🌌 悬浮球**在面板打开时也看得见、点得到**（它压在面板之上）；能拖动、位置能记住；魔法棒菜单里有「平行世界」
+- [ ] **手机上（含窄屏、转屏后）悬浮球在屏幕内**，不在屏幕上方外面 —— 酒馆手机端 `html` 高度会塌成 0，用 `bottom` 定位会把球推到 `top:-117`
 - [ ] 每个「启用 X」都是**滑动的圆角小滑块**，不是整行宽的空框
 - [ ] ⛶ 全屏按钮能进能出，退出全屏后尺寸回到原样（不会再缩成一个小方块）
 - [ ] 点开面板，七个页签都能切
@@ -163,13 +164,29 @@ parallel-world/
 │   ├── think.js           思考模块包的增删改
 │   ├── graph.js           canvas 2D 伪 3D 球面图
 │   └── ui.js              悬浮面板与七个页签
-└── tests/run-tests.mjs    95 条纯逻辑断言
+├── tests/
+│   ├── run-tests.mjs      95 条纯逻辑断言
+│   ├── harness.html       冒烟页：假酒馆上下文里挂真界面
+│   ├── mobile-frame.html  手机视口包装页（390×780 iframe，媒体查询真生效）
+│   ├── mech-frame.html    定位机制对照：带酒馆样式 vs 不带，验 bottom/top 谁算得对
+│   ├── locate-frame.html  真扩展代码 + 酒馆真样式，量悬浮球在不在视口内
+│   └── fetch-st-css.ps1   下载酒馆自己的 CSS（复现用，不随仓库分发）
+└── package.json           只为让 Node 按 ESM 跑，酒馆不读它
 ```
 
 跑测试：
 
 ```bash
 node tests/run-tests.mjs
+```
+
+浏览器端验证（悬浮球定位、开关形状、页签溢出）：
+
+```bash
+powershell -ExecutionPolicy Bypass -File tests/fetch-st-css.ps1   # 只需跑一次
+python -m http.server 8793 --bind 127.0.0.1 --directory .
+# 打开 http://127.0.0.1:8793/tests/locate-frame.html
+# 打开 http://127.0.0.1:8793/tests/mech-frame.html
 ```
 
 `package.json` 只是为了让 Node 把这些文件当 ESM 跑（没有它 `import` 直接报错），酒馆不读它。

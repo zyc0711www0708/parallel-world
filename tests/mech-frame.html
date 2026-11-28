@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>定位机制对照</title>
+<style>
+  html,body{margin:0;background:#111;color:#ddd;font:13px/1.6 system-ui,sans-serif}
+  #head{padding:8px 12px;background:#1b1b1b;border-bottom:1px solid #333}
+  #wrap{display:flex;gap:16px;padding:12px}
+  #modes{display:flex;gap:12px}
+  #out{flex:1;white-space:pre-wrap;font:12px/1.55 ui-monospace,Consolas,monospace;background:#0b0b0b;border:1px solid #333;padding:10px;max-height:820px;overflow:auto}
+</style>
+</head>
+<body>
+<div id="head">fixed 定位对照：带酒馆样式 vs 不带</div>
+<div id="wrap">
+  <div id="modes"></div>
+  <div id="out">运行中…</div>
+</div>
+<script>
+const out = document.getElementById('out');
+const modesEl = document.getElementById('modes');
+const results = [];
+
+function makeFrame(withSt) {
+  return new Promise(resolve => {
+    const fr = document.createElement('iframe');
+    fr.style.cssText = 'width:390px;height:780px;border:1px solid #444;background:#fff;flex:none';
+    modesEl.appendChild(fr);
+    const d = fr.contentDocument;
+    d.open();
+    d.write('<!DOCTYPE html><html><head><meta charset="utf-8">'
+      + '<meta name="viewport" content="width=device-width,initial-scale=1">'
+      + (withSt ? '<link rel="stylesheet" href="./st-css/style.css"><link rel="stylesheet" href="./st-css/mobile-styles.css">' : '')
+      + '</head><body>'
+      + (withSt ? '<div id="top-settings-holder">顶栏</div><div id="sheld"><div id="chat">聊天区</div></div>' : '')
+      + '</body></html>');
+    d.close();
+    setTimeout(() => {
+      fetch('./mech-probe.js').then(r => r.text()).then(src => {
+        d.defaultView.eval(src);
+        const rep = d.defaultView.__PGW_MECH__();
+        results.push('=== ' + (withSt ? '带酒馆样式（手机端等价）' : '不带酒馆样式（对照）') + ' ===');
+        results.push(...rep);
+        results.push('');
+        resolve();
+      }).catch(e => { results.push('加载探针失败：' + e.message); resolve(); });
+    }, 400);
+  });
+}
+
+(async () => {
+  await makeFrame(true);
+  await makeFrame(false);
+  out.textContent = results.join('\n');
+  window.__PGW_MECH_REPORT__ = results;
+})();
+</script>
+</body>
+</html>

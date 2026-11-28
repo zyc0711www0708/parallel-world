@@ -1,12 +1,22 @@
 /* 平行世界 · 扩展样式
    单独命名空间 pw-*，不碰酒馆自身的按钮与面板，避免和主题互相覆盖。 */
 
+/* 悬浮球离右下角的距离。JS 也要读这两个值来算 top，所以放在变量里当唯一来源。 */
+:root {
+    --pw-launcher-right: 18px;
+    --pw-launcher-gap: 18px;
+}
+
 /* 悬浮球必须比面板更高一层：手机上面板铺满全屏，球压在下面等于消失
-   （实测「打开面板后球心最上层 = pw-body」，用户就是这么反馈「悬浮按钮没发现」的）。 */
+   （实测「打开面板后球心最上层 = pw-body」）。
+   注意：这里只写 right/bottom 当初始位置，真正的纵向定位由 JS 用 top 覆盖 ——
+   手机酒馆的 html 有 translateZ(0)、body 又是 position:fixed，导致 fixed 元素的
+   包含块（html）高度塌成 0，bottom:76px 会算成 top:-117，整个球跑到屏幕上方外面。
+   实测证据见 tests/mech-frame.html。 */
 #pw-launcher {
     position: fixed;
-    right: 18px;
-    bottom: 18px;
+    right: var(--pw-launcher-right);
+    bottom: var(--pw-launcher-gap);
     z-index: 30002;
     display: flex;
     align-items: center;
@@ -452,7 +462,7 @@
         border-radius: 0;
     }
 
-    #pw-launcher { right: 12px; bottom: 76px; padding: 8px 10px; }
+    #pw-launcher { --pw-launcher-right: 12px; --pw-launcher-gap: 76px; padding: 8px 10px; }
 
     .pw-grid2 { grid-template-columns: 1fr; }
 

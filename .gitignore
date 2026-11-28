@@ -4,3 +4,7 @@ node_modules/
 .DS_Store
 Thumbs.db
 parallel-world.zip
+
+# 复现用的酒馆真实样式，属于酒馆自己的代码，不随本仓库分发。
+# 需要时跑 tests/fetch-st-css.ps1 重新下载。
+tests/st-css/

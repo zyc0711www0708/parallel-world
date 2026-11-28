@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>真实酒馆样式下的悬浮球定位验收</title>
+<link rel="stylesheet" href="./st-css/style.css">
+<link rel="stylesheet" href="./st-css/mobile-styles.css">
+<link rel="stylesheet" href="../style.css">
+<style>
+  /* 复刻酒馆真实层级，其余交给酒馆自己的样式 */
+  #top-settings-holder { position: relative; z-index: 3005; }
+  #sheld { position: relative; height: 100dvh; }
+</style>
+</head>
+<body>
+<div id="top-settings-holder"><div style="height:26px;line-height:26px;padding-left:8px">顶栏</div></div>
+<div id="sheld"><div id="chat" style="overflow-y:auto;height:calc(100dvh - 30px)"><p style="padding:12px">聊天区域占位</p></div></div>
+
+<script type="module">
+import { mountUI } from '../lib/ui.js';
+
+const rep = [];
+const add = (k, v) => rep.push(k + ': ' + v);
+
+const fakeState = {
+  cfg: { enabled: true, autoMode: 'manual', modules: 3, model: '' },
+  data: { modules: [], snapshots: [] },
+  busy: false,
+  lastError: '',
+};
+const actions = {
+  run: async () => ({ ok: true }),
+  cancel: () => {},
+  saveCfg: () => {},
+  setConfig: () => {},
+  resetData: () => {},
+  rollDice: () => {},
+  openConfig: () => {},
+};
+
+function probe(tag) {
+  const el = document.getElementById('pw-launcher');
+  if (!el) { add(tag, '悬浮球不存在'); return; }
+  const r = el.getBoundingClientRect();
+  const cx = Math.round(r.left + r.width / 2);
+  const cy = Math.round(r.top + r.height / 2);
+  const top = document.elementFromPoint(cx, cy);
+  add(tag, JSON.stringify({
+    rect: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)],
+    viewport: [innerWidth, innerHeight],
+    inViewport: r.top >= 0 && r.left >= 0 && r.bottom <= innerHeight + 1 && r.right <= innerWidth + 1,
+    hitSelf: top === el || el.contains(top),
+    topEl: top ? (top.id || top.className || top.tagName) : null,
+  }));
+}
+
+(async () => {
+  try {
+    // 清掉历史记录，保证从默认位置开始
+    Object.keys(localStorage).filter(k => k.startsWith('pw_')).forEach(k => localStorage.removeItem(k));
+
+    mountUI({ getState: () => fakeState, actions });
+    await new Promise(r => setTimeout(r, 300));
+    probe('A 挂载后');
+
+    const el = document.getElementById('pw-launcher');
+    // 模拟点一下球
+    el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 0, clientY: 0, pointerId: 1 }));
+    el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: 0, clientY: 0, pointerId: 1 }));
+    await new Promise(r => setTimeout(r, 250));
+    add('B 点击后面板', document.getElementById('pw-panel')?.classList.contains('pw-hidden') ? '仍是隐藏（失败）' : '已打开');
+    probe('B 面板打开时悬浮球');
+
+    // 视口变化后是否重算
+    window.dispatchEvent(new Event('resize'));
+    await new Promise(r => setTimeout(r, 120));
+    probe('C 触发resize后');
+
+    add('html高度', getComputedStyle(document.documentElement).height);
+    add('body position', getComputedStyle(document.body).position);
+    add('错误', '无');
+  } catch (e) {
+    add('错误', String(e && e.stack || e));
+  }
+  window.__PGW_LOCATE__ = rep;
+  const pre = document.createElement('pre');
+  pre.id = 'locate-report';
+  pre.style.cssText = 'position:fixed;left:0;bottom:0;z-index:9999999;background:#000c;color:#0f0;font:11px/1.5 monospace;padding:8px;margin:0;max-width:100%;white-space:pre-wrap';
+  pre.textContent = rep.join('\n');
+  document.body.appendChild(pre);
+})();
+</script>
+</body>
+</html>
