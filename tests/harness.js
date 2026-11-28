@@ -110,6 +110,8 @@
 
     const params = new URLSearchParams(location.search);
     const scripted = params.get('script') === '1';
+    // open=1：启动后自动点一次悬浮球，用来检查「面板打开时球还在不在、能不能点」
+    const autoOpen = params.get('open') === '1';
 
     // 每次跑都从干净的几何记录开始，否则上一轮累积的坏值会污染这次的断言
     if (params.get('fresh') === '1') {
@@ -134,8 +136,49 @@
                 if (document.getElementById('pw-launcher')) ok.push('悬浮球');
                 if (document.getElementById('pw-menu-item')) ok.push('魔法棒菜单');
 
+                /** 悬浮球到底能不能被看见：不能只看 DOM 里有没有，要看它有没有被别的东西盖住。 */
+                function probeLauncher(tag) {
+                    const el = document.getElementById('pw-launcher');
+                    if (!el) return `${tag}悬浮球: 不存在`;
+                    const r = el.getBoundingClientRect();
+                    const cx = Math.round(r.left + r.width / 2);
+                    const cy = Math.round(r.top + r.height / 2);
+                    const top = document.elementFromPoint(cx, cy);
+                    const cs = getComputedStyle(el);
+                    const inside = r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
+                    const covered = top === el || el.contains(top);
+                    return `${tag}悬浮球 ${Math.round(r.width)}x${Math.round(r.height)} @ (${Math.round(r.left)},${Math.round(r.top)}) ${inside ? '在屏内' : '出屏了'} z=${cs.zIndex} display=${cs.display} visibility=${cs.visibility} opacity=${cs.opacity} 球心=${covered ? '自己' : (top ? (top.id || top.className || top.tagName) : '无')}`;
+                }
+
+                // 开关长什么样：勾选框被 #pw-body input{width:100%} 拉成大方框就是坏的。
+                // 面板默认是关着的，先在没渲染的页面上量不到，所以这条放在 autoOpen 之后。
+                function probeSwitch() {
+                    const cb = document.querySelector('.pw-switch input[type="checkbox"]');
+                    if (!cb) return '开关: 没找到（面板没打开或不在总览页）';
+                    const r = cb.getBoundingClientRect();
+                    const shapeOk = r.width >= 38 && r.width <= 60 && r.height >= 20 && r.height <= 34;
+                    return `开关 ${Math.round(r.width)}x${Math.round(r.height)} ${shapeOk ? '小滑块形状' : '← 形状不对，应为约 44x26'}`;
+                }
+
+                const launcherInfo = probeLauncher('关闭态·');
+
+                if (autoOpen) {
+                    const l = document.getElementById('pw-launcher');
+                    l.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 5, clientY: 5, pointerId: 1 }));
+                    l.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: 5, clientY: 5, pointerId: 1 }));
+                    await new Promise(r => setTimeout(r, 200));
+                }
+
+                const launcherOpenInfo = probeLauncher('打开态·');
+                const switchInfo = probeSwitch();
+                const viewport = `视口 ${innerWidth}x${innerHeight}`;
+
                 if (!scripted) {
                     lines.push(`harness: OK —— ${ok.join(', ') || '没有找到挂载点'}`);
+                    lines.push(viewport);
+                    lines.push(launcherInfo);
+                    if (autoOpen) lines.push(launcherOpenInfo);
+                    lines.push(switchInfo);
                     lines.push(`错误：${errors.length ? errors.join(' | ') : '无'}`);
                     status.textContent = lines.join('\n');
                     return;

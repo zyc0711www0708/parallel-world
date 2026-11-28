@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>平行世界 · 手机尺寸下的挂载检查</title>
+<style>
+    html, body { margin: 0; background: #14161b; color: #cbd5e1; font: 13px/1.5 system-ui, sans-serif; }
+    #wrap { display: flex; gap: 16px; padding: 12px; align-items: flex-start; flex-wrap: wrap; }
+    #phone {
+        width: 390px;
+        height: 780px;
+        border: 8px solid #33373f;
+        border-radius: 22px;
+        overflow: hidden;
+        background: #000;
+        flex: 0 0 auto;
+    }
+    #phone iframe { width: 100%; height: 100%; border: 0; display: block; }
+    #report { flex: 1 1 340px; min-width: 280px; }
+    #report h3 { margin: 0 0 8px; font-size: 14px; color: #93c5fd; }
+    #out { white-space: pre-wrap; background: #0b1220; border: 1px solid #24344d; border-radius: 8px; padding: 10px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+</style>
+</head>
+<body>
+<div id="wrap">
+    <div id="phone"><iframe id="frame" src="./harness.html?fresh=1"></iframe></div>
+    <div id="report">
+        <h3>手机尺寸（390×780 的 iframe，媒体查询会真生效）</h3>
+        <div id="out">正在等 iframe 里的扩展启动…</div>
+    </div>
+</div>
+<script>
+    const frame = document.getElementById('frame');
+    const out = document.getElementById('out');
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+    /** 量悬浮球：位置、是否出屏、球心最上层是谁。 */
+    function probe(win, tag) {
+        const doc = win.document;
+        const el = doc.getElementById('pw-launcher');
+        if (!el) return [`${tag}悬浮球：不存在 ← 这就是「没发现」`];
+        const r = el.getBoundingClientRect();
+        const cs = win.getComputedStyle(el);
+        const cx = Math.round(r.left + r.width / 2);
+        const cy = Math.round(r.top + r.height / 2);
+        const hit = doc.elementFromPoint(cx, cy);
+        const inside = r.left >= 0 && r.top >= 0 && r.right <= win.innerWidth && r.bottom <= win.innerHeight;
+        const mine = hit === el || el.contains(hit);
+        return [
+            `${tag}悬浮球 ${Math.round(r.width)}×${Math.round(r.height)} @ (${Math.round(r.left)},${Math.round(r.top)}) 文字「${el.querySelector('em')?.textContent || ''}」`,
+            `  z=${cs.zIndex} ${inside ? '在可视区内' : '出屏'}`,
+            `  球心最上层：${mine ? '它自己' : (hit ? `被 ${hit.id || hit.className || hit.tagName} 盖住` : '无')}`,
+            `  → ${inside && mine ? '过' : '败'}`,
+        ];
+    }
+
+    function probeSwitch(win) {
+        const cb = win.document.querySelector('.pw-switch input[type="checkbox"]');
+        if (!cb) return '开关：没找到（面板没开或不在总览页）';
+        const r = cb.getBoundingClientRect();
+        const good = r.width >= 38 && r.width <= 60 && r.height >= 20 && r.height <= 34;
+        return `开关 ${Math.round(r.width)}×${Math.round(r.height)} ${good ? '小滑块形状 = 过' : '形状不对 = 败（应为约 44×26）'}`;
+    }
+
+    /** 每个页签在手机宽度下是否会横向溢出。 */
+    async function sweepTabs(win) {
+        const doc = win.document;
+        const saved = doc.querySelector('.pw-rail-btn')?.dataset.tab;
+        const results = [];
+        for (const btn of doc.querySelectorAll('.pw-rail-btn')) {
+            btn.click();
+            await sleep(180);
+            const body = doc.getElementById('pw-body');
+            const panel = doc.getElementById('pw-panel');
+            const overBody = body.scrollWidth - body.clientWidth;
+            const overPanel = panel.scrollWidth - panel.clientWidth;
+            const name = btn.textContent.trim();
+            const bad = overBody > 2 || overPanel > 2;
+            results.push(`${name}${bad ? ` ← 溢出 body+${overBody} panel+${overPanel}` : ''}`);
+        }
+        // 回到总览
+        const back = [...doc.querySelectorAll('.pw-rail-btn')].find(b => b.dataset.tab === saved);
+        if (back) back.click();
+        await sleep(150);
+        return results.join(' | ');
+    }
+
+    /** 点一下开关，看状态有没有真的变。 */
+    async function toggleSwitch(win) {
+        const doc = win.document;
+        const cb = doc.querySelector('.pw-switch input[type="checkbox"]');
+        if (!cb) return '开关点击：找不到勾选框';
+        const before = cb.checked;
+        cb.click();
+        await sleep(200);
+        const cb2 = doc.querySelector('.pw-switch input[type="checkbox"]');
+        const after = cb2 ? cb2.checked : null;
+        const changed = before !== after;
+        // 还原，不影响后续
+        if (cb2) cb2.click();
+        await sleep(150);
+        return `开关点击 ${before} → ${after} ${changed ? '= 过' : '= 败'}`;
+    }
+
+    (async () => {
+        const win = frame.contentWindow;
+        for (let i = 0; i < 60 && !win.document.getElementById('pw-launcher'); i += 1) await sleep(250);
+        if (!win.document.getElementById('pw-launcher')) {
+            out.textContent = 'iframe 里没起来。看手机框左下角的状态行。';
+            return;
+        }
+        await sleep(400);
+
+        const lines = [`视口 ${win.innerWidth}×${win.innerHeight}`];
+        lines.push(...probe(win, '关着时·'));
+
+        const l = win.document.getElementById('pw-launcher');
+        l.dispatchEvent(new win.PointerEvent('pointerdown', { bubbles: true, clientX: 5, clientY: 5, pointerId: 1 }));
+        l.dispatchEvent(new win.PointerEvent('pointerup', { bubbles: true, clientX: 5, clientY: 5, pointerId: 1 }));
+        await sleep(400);
+
+        lines.push(...probe(win, '打开后·'));
+        lines.push(probeSwitch(win));
+        lines.push(await toggleSwitch(win));
+        lines.push(`页签溢出：${await sweepTabs(win)}`);
+        lines.push(`错误：${(win.__errors || []).length ? win.__errors.join(' | ') : '无'}`);
+        out.textContent = lines.join('\n');
+    })();
+</script>
+</body>
+</html>
