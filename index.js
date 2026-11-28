@@ -68,14 +68,21 @@ function persist() {
     state.ui?.refresh?.();
 }
 
-function setConfig(patch, { persistNow = true } = {}) {
+/**
+ * @param {object} patch 配置补丁
+ * @param {{persistNow?: boolean, silent?: boolean}} opts
+ *   silent=true 表示"别重绘界面"。文本框每敲一个字都会走这里，
+ *   一重绘整块 innerHTML 就被重建，输入框当场失焦 ——
+ *   用户实测现象：打一个字输入框就没了，得再点一次才能接着打。
+ */
+function setConfig(patch, { persistNow = true, silent = false } = {}) {
     state.cfg = { ...state.cfg, ...patch };
     if (persistNow) {
         saveConfig(state.cfg);
         if (state.cfg.enabled) applyInject(state.cfg, state.data);
         else clearInject();
     }
-    state.ui?.refresh?.();
+    if (!silent) state.ui?.refresh?.();
 }
 
 /* ------------------------------------------------------------------ 推进 */

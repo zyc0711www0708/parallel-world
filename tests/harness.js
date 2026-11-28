@@ -469,6 +469,36 @@
                     ? '事件卡显示时间地点=过'
                     : `事件卡显示时间地点=败(文字=${evTxt.slice(0, 240)})`);
 
+                /* ---- 文本框边打边重绘会把输入框整个换掉，光标一起丢 ----
+                   用户实测：设置页那四个「额外要求」框，打一个字输入框就消失，
+                   得重新点一次才能接着打。这里直接模拟连续输入。 */
+                clickTab('cfg');
+                await new Promise(r => setTimeout(r, 150));
+                const guideInputs = [...document.querySelectorAll('textarea[data-set$="Guide"]')];
+                const typedLog = [];
+                for (const ta of guideInputs) {
+                    const key = ta.dataset.set;
+                    ta.focus();
+                    ta.value = '测';
+                    ta.dispatchEvent(new Event('input', { bubbles: true }));
+                    await new Promise(r => setTimeout(r, 40));
+                    // 重绘的话这个节点会被丢出 DOM，或者焦点跑到别处
+                    const alive = ta.isConnected;
+                    const focused = document.activeElement === ta;
+                    // 再打第二个字，确认还能连续输入
+                    if (alive && focused) {
+                        ta.value = '测试';
+                        ta.dispatchEvent(new Event('input', { bubbles: true }));
+                        await new Promise(r => setTimeout(r, 40));
+                    }
+                    typedLog.push(`${key}:${alive ? (focused ? (ta.value === '测试' ? '连打正常' : '值没跟上') : '焦点丢了') : '输入框被重建'}`);
+                    if (alive && focused) ta.blur();
+                }
+                const typeOk = typedLog.length === 3 && typedLog.every(x => /连打正常$/.test(x));
+                verdict.push(typeOk
+                    ? '三个要求框能连续输入=过'
+                    : `三个要求框能连续输入=败(共${typedLog.length}个 ${typedLog.join(' / ')})`);
+
                 lines.unshift(`harness: ${verdict.join(' ')}｜${ok.join(' + ')}`);
                 lines.push(`错误：${errors.length ? errors.join(' | ') : '无'}`);
                 status.textContent = lines.join('\n');
