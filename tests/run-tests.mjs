@@ -6,9 +6,9 @@
 
 import { normalizeConfig, DEFAULT_CONFIG } from '../lib/config.js';
 import { extractJson, shapeResult, normalizeImpact, clampProgress } from '../lib/parse.js';
-import { advanceTurn, applyResult, effectiveImpact, missingSlotCount, sortForInject } from '../lib/engine.js';
+import { advanceTurn, applyResult, effectiveImpact, looksLikeInventedCalendar, missingSlotCount, sortForInject } from '../lib/engine.js';
 import { buildInjectText, applyInject, INJECT_KEY } from '../lib/inject.js';
-import { buildAdvancePrompt, buildSinglePrompt, stripExclusionTags } from '../lib/prompt.js';
+import { buildAdvancePrompt, buildSinglePrompt, narrativeAnchors, stripExclusionTags } from '../lib/prompt.js';
 import { ensureSchedule, shouldRoll, rollDie, recordRoll, decayDice } from '../lib/dice.js';
 import * as think from '../lib/think.js';
 import { loadData, saveData, clearData, isDataEmpty, snapshot, restoreLatestSnapshot } from '../lib/store.js';
@@ -87,6 +87,15 @@ group('解析层 parse.js');
     ok('进度 120 夹到 100', shaped.modules[0].progress === 100);
     ok('自己关系自己会被丢', shaped.relations.length === 0);
     ok('承诺字符串被切成数组', Array.isArray(shaped.npcs[0].commitments) && shaped.npcs[0].commitments.length === 2);
+
+    // 自编历法识别：正文里不会有"第N日"，出现这种就是模型自己编的
+    ok('识别 第3日', looksLikeInventedCalendar('第3日 傍晚'));
+    ok('识别 第 3 日（带空格）', looksLikeInventedCalendar('第 3 日 傍晚'));
+    ok('识别 第三日', looksLikeInventedCalendar('第三日'));
+    ok('识别 Day 3', looksLikeInventedCalendar('Day 3 evening'));
+    ok('不误伤 入夜', !looksLikeInventedCalendar('入夜'));
+    ok('不误伤 三更', !looksLikeInventedCalendar('三更'));
+    ok('不误伤 第三天没下雨（正文常见句）', !looksLikeInventedCalendar('第三天没下雨'));
 }
 
 /* ------------------------------------------------------------------ 2 引擎 */
@@ -166,12 +175,12 @@ group('引擎层 engine.js');
 
     // 事件时间字段
     const timeData = { turn: 0, modules: [], npcs: [], npcRelations: [], inject: { globalSummary: '', moduleSummaries: [] }, factionReputation: {}, globalState: { title: '', detail: '' }, worldClock: '' };
-    applyResult(timeData, shapeResult({ modules: [{ id: 't1', title: '带时间', occurred_at: '第3日 傍晚', current_location: '东市集茶楼' }] }), normalizeConfig({}));
-    ok('occurred_at 被解析并保存', timeData.modules[0].occurredAt === '第3日 傍晚', `实得 ${timeData.modules[0].occurredAt}`);
+    applyResult(timeData, shapeResult({ modules: [{ id: 't1', title: '带时间', occurred_at: '入夜后不久', current_location: '东市集茶楼' }] }), normalizeConfig({}));
+    ok('occurred_at 被解析并保存', timeData.modules[0].occurredAt === '入夜后不久', `实得 ${timeData.modules[0].occurredAt}`);
     ok('current_location 被保存', timeData.modules[0].currentLocation === '东市集茶楼');
-    const keepData = { turn: 0, modules: [{ id: 't1', title: '带时间', occurredAt: '第3日 傍晚', currentLocation: '东市集茶楼', remainingTurns: 3, lifecycleState: 'ready' }], npcs: [], npcRelations: [], inject: { globalSummary: '', moduleSummaries: [] }, factionReputation: {}, globalState: { title: '', detail: '' }, worldClock: '' };
+    const keepData = { turn: 0, modules: [{ id: 't1', title: '带时间', occurredAt: '入夜后不久', currentLocation: '东市集茶楼', remainingTurns: 3, lifecycleState: 'ready' }], npcs: [], npcRelations: [], inject: { globalSummary: '', moduleSummaries: [] }, factionReputation: {}, globalState: { title: '', detail: '' }, worldClock: '' };
     applyResult(keepData, shapeResult({ modules: [{ id: 't1', title: '带时间', current_state: '继续' }] }), normalizeConfig({}));
-    ok('模型没给时间时旧时间不被清空', keepData.modules[0].occurredAt === '第3日 傍晚');
+    ok('模型没给时间时旧时间不被清空', keepData.modules[0].occurredAt === '入夜后不久');
     ok('模型没给地点时旧地点不被清空', keepData.modules[0].currentLocation === '东市集茶楼');
 }
 
@@ -183,7 +192,7 @@ group('注入层 inject.js');
     const cfg = normalizeConfig({ injectPosition: 0, maxInjectModules: 8, maxUrgentEvents: 3 });
     const data = {
         turn: 5,
-        worldClock: '第 4 日 清晨',
+        worldClock: '入夜',
         globalState: { title: '城外有兵', detail: '粮道被断' },
         modules: [
             { id: 'l1', title: '井边闲话', type: 'daily', impactLevel: 'low', remainingTurns: 2, lifecycleState: 'ready', currentState: '有人在说粮价', detail: '' },
@@ -203,7 +212,7 @@ group('注入层 inject.js');
     ok('外层有 <parallel_world> 包裹', text.startsWith('<parallel_world>') && text.trimEnd().endsWith('</parallel_world>'));
     ok('含防全知规则', text.includes('【防全知规则】'));
     ok('含防用户中心化提醒', text.includes('【🌌 防用户中心化提醒】'));
-    ok('含世界时间', text.includes('【后台世界时间】第 4 日 清晨'));
+    ok('含世界时间', text.includes('【后台世界时间】入夜'));
     ok('含整体摘要', text.includes('粮道被断'));
     ok('含 NPC 档案段', text.includes('【NPC 角色档案摘要｜主线互动时必须参考】'));
     ok('低影响用绿色标题', text.includes('🟢🟢🟢【低影响后台事件'));
@@ -274,17 +283,47 @@ group('提示词层 prompt.js');
     ok('JSON 结构里要求 occurred_at', b3.systemPrompt.includes('"occurred_at"'));
     ok('JSON 结构里 detail 要求交代时间地点', b3.systemPrompt.includes('什么时候、在什么地方'));
     ok('世界状态里带上事件时间', (() => {
-        const d2 = { ...data, modules: [{ id: 'a', title: '旧', occurredAt: '第3日 傍晚', currentLocation: '茶楼', remainingTurns: 2, lifecycleState: 'ready', currentState: '状态' }] };
+        const d2 = { ...data, modules: [{ id: 'a', title: '旧', occurredAt: '入夜后不久', currentLocation: '茶楼', remainingTurns: 2, lifecycleState: 'ready', currentState: '状态' }] };
         const b4 = buildAdvancePrompt(split, d2, globalThis.SillyTavern.getContext(), { slots: 0 });
-        return b4.prompt.includes('时间：第3日 傍晚') && b4.prompt.includes('地点：茶楼');
+        return b4.prompt.includes('时间：入夜后不久') && b4.prompt.includes('地点：茶楼');
     })());
     ok('advanceCount 会写进提示词', normalizeConfig({ advanceCount: 3 }).advanceCount === 3
         && buildAdvancePrompt(normalizeConfig({ advanceCount: 3 }), data, globalThis.SillyTavern.getContext(), { slots: 0 }).systemPrompt.includes('最多推进 3 条'));
     ok('单条推进提示里带时间地点', (() => {
-        const d3 = { ...data, modules: [{ id: 'a', title: '旧', occurredAt: '第3日 傍晚', currentLocation: '茶楼', remainingTurns: 2, lifecycleState: 'ready', currentState: '状态' }] };
+        const d3 = { ...data, modules: [{ id: 'a', title: '旧', occurredAt: '入夜后不久', currentLocation: '茶楼', remainingTurns: 2, lifecycleState: 'ready', currentState: '状态' }] };
         const b5 = buildSinglePrompt(split, d3, globalThis.SillyTavern.getContext(), 'a');
-        return b5.prompt.includes('发生时间：第3日 傍晚') && b5.prompt.includes('地点：茶楼');
+        return b5.prompt.includes('发生时间：入夜后不久') && b5.prompt.includes('地点：茶楼');
     })());
+
+    // 时间地点跟着正文走 —— 抽不出锚点，模型就会自己编历法
+    const anchorChat = [
+        { is_user: false, name: '角色', mes: '入夜之后，城南渡口的灯亮了起来。' },
+        { is_user: true, mes: '那我们去明德堂看看。' },
+        { is_user: false, name: '角色', mes: '明德堂的门已经关了，只有街口茶棚还开着。' },
+    ];
+    installFakeST({ chat: anchorChat });
+    const anchors = narrativeAnchors(globalThis.SillyTavern.getContext(), normalizeConfig({ chatHistoryLimit: 10 }));
+    ok('从正文抽出时间词', anchors.times.includes('入夜'), `实得 ${JSON.stringify(anchors.times)}`);
+    ok('从正文抽出地名', anchors.places.includes('城南渡口'), `实得 ${JSON.stringify(anchors.places)}`);
+    ok('抽出多个地名', anchors.places.length >= 2, `实得 ${JSON.stringify(anchors.places)}`);
+
+    const pick = buildAdvancePrompt(normalizeConfig({}), data, globalThis.SillyTavern.getContext(), { slots: 1 });
+    ok('提示词里有"正文里的时间地点线索"段', pick.prompt.includes('【正文里的时间地点线索'));
+    ok('提示词里带上正文时间词', pick.prompt.includes('时间说法：') && pick.prompt.includes('入夜'));
+    ok('提示词里带上正文地名', pick.prompt.includes('地名：') && pick.prompt.includes('城南渡口'));
+    ok('系统提示禁止自编历法', pick.systemPrompt.includes('绝对不要自己编历法'));
+
+    // 正文完全没有时间/地名线索时，不能瞎编，只能回退到模糊说法
+    installFakeST({ chat: [{ is_user: false, name: '角色', mes: '他点了点头，没有再说话。' }] });
+    const noAnchor = narrativeAnchors(globalThis.SillyTavern.getContext(), normalizeConfig({}));
+    ok('抽不到线索时返回空', noAnchor.times.length === 0 && noAnchor.places.length === 0);
+    const noAnchorPrompt = buildAdvancePrompt(normalizeConfig({}), data, globalThis.SillyTavern.getContext(), { slots: 1 });
+    ok('没有线索时提示用模糊说法', noAnchorPrompt.systemPrompt.includes('没找到明确的时间或地名'));
+
+    // 旧存档里的自编历法要被挡住，不能继续传染给模型
+    const legacyClock = buildAdvancePrompt(normalizeConfig({}), { ...data, worldClock: '第 4 日 清晨' }, globalThis.SillyTavern.getContext(), { slots: 0 });
+    ok('旧历法时间不进提示词', !legacyClock.prompt.includes('第 4 日 清晨'));
+    ok('旧历法时间给出作废提示', legacyClock.prompt.includes('已作废'));
 }
 
 /* ------------------------------------------------------------------ 5 骰子 */
