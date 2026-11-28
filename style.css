@@ -15,11 +15,14 @@
     color: #e2e8f0;
     border: 1px solid #334155;
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
-    cursor: pointer;
+    cursor: grab;
     font-size: 13px;
     user-select: none;
+    touch-action: none;
     transition: transform .15s ease, box-shadow .15s ease;
 }
+
+#pw-launcher:active { cursor: grabbing; }
 
 #pw-launcher:hover {
     transform: translateY(-2px);
@@ -53,6 +56,20 @@
 }
 
 #pw-panel.pw-hidden { display: none; }
+
+/* 全屏：占满可视区，并允许内容自己滚动。手机上这个模式才是真正好用的。 */
+#pw-panel.pw-fullscreen {
+    left: 0 !important;
+    top: 0 !important;
+    width: 100vw !important;
+    height: 100vh !important;
+    height: 100dvh !important;
+    max-width: none !important;
+    max-height: none !important;
+    border-radius: 0;
+    border: none;
+    resize: none;
+}
 
 #pw-head {
     display: flex;
@@ -315,15 +332,33 @@
 
 @media (max-width: 640px) {
     #pw-panel {
-        left: 8px !important;
-        top: 8px !important;
-        width: calc(100vw - 16px) !important;
-        height: 72vh;
+        left: 6px !important;
+        top: 6px !important;
+        width: calc(100vw - 12px) !important;
+        height: calc(100vh - 12px) !important;
+        height: calc(100dvh - 12px) !important;
+        min-width: 0;
+        min-height: 0;
+        border-radius: 10px;
+        resize: none;
     }
 
-    #pw-launcher { right: 10px; bottom: 10px; padding: 7px 10px; }
+    #pw-panel.pw-fullscreen {
+        left: 0 !important;
+        top: 0 !important;
+        width: 100vw !important;
+        height: 100vh !important;
+        height: 100dvh !important;
+        border-radius: 0;
+    }
+
+    #pw-launcher { right: 12px; bottom: 76px; padding: 8px 10px; }
 
     .pw-grid2 { grid-template-columns: 1fr; }
 
     #pw-graph-canvas { height: 260px; }
+
+    #pw-rail { gap: 0; padding: 4px 6px; }
+    .pw-rail-btn { padding: 5px 8px; font-size: 10.5px; }
+    #pw-body { padding: 8px 10px 12px; }
 }

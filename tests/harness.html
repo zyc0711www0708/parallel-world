@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>平行世界扩展 · 界面冒烟测试</title>
+    <link rel="stylesheet" href="../style.css">
+    <style>
+        body { margin: 0; padding: 20px; background: #123; color: #cde; font-family: system-ui, sans-serif; }
+        .note { max-width: 720px; line-height: 1.7; }
+        code { background: #0006; padding: 1px 5px; border-radius: 4px; }
+    </style>
+</head>
+<body>
+    <h2>平行世界扩展 · 界面冒烟测试</h2>
+    <p class="note">
+        这一页在真 Chromium 里挂载 <code>lib/ui.js</code>，用一个假酒馆上下文替代 <code>SillyTavern.getContext()</code>。
+        它只证明「界面的 DOM 能挂起来、没抛错、按钮和页签都在」，不证明真实酒馆里的事件与持久化。
+        左下角绿字是结果。
+    </p>
+    <script type="module" src="./harness.js"></script>
+</body>
+</html>

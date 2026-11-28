@@ -7,10 +7,10 @@ import { EXT_NAME, bindContext, loadConfig, saveConfig } from './lib/config.js';
 import { emptyData, isDataEmpty, loadData, saveData, clearData, snapshot, restoreLatestSnapshot } from './lib/store.js';
 import { advanceTurn, applyResult, missingSlotCount } from './lib/engine.js';
 import { buildAdvancePrompt, buildSinglePrompt } from './lib/prompt.js';
-import { generateWorld, testCustomApi } from './lib/generate.js';
+import { generateWorld } from './lib/generate.js';
 import { applyInject, clearInject, buildInjectText } from './lib/inject.js';
 import {
-    ensureSchedule, shouldRoll, rollDie, recordRoll, reschedule, fillDiceResult, decayDice, buildDiceAddendum,
+    ensureSchedule, shouldRoll, rollDie, recordRoll, fillDiceResult, decayDice, buildDiceAddendum,
 } from './lib/dice.js';
 import { extractJson, shapeResult } from './lib/parse.js';
 import { mountUI } from './lib/ui.js';
@@ -324,46 +324,19 @@ async function mountSettingsPanel() {
     }
 }
 
+/**
+ * 扩展设置区只保留总开关和两个快捷按钮 —— 所有模型配置都在悬浮面板里，
+ * 避免同一个设置出现两套输入框、两边互相覆盖。
+ */
 function wireSettingsPanel($root) {
     const $enable = $root.find('#pw_cfg_enabled');
-    $enable.prop('checked', state.cfg.enabled).on('change', () => {
+    $enable.prop('checked', state.cfg.enabled).off('.pw').on('change.pw', () => {
         setConfig({ enabled: $enable.prop('checked') });
         persist();
     });
 
-    const $apiType = $root.find('#pw_cfg_api_type');
-    $apiType.val(state.cfg.apiType).on('change', () => {
-        setConfig({ apiType: $apiType.val() });
-        $root.find('#pw_custom_api_box').toggle(state.cfg.apiType === 'custom');
-    });
-    $root.find('#pw_custom_api_box').toggle(state.cfg.apiType === 'custom');
-
-    for (const [id, key] of [
-        ['pw_cfg_base_url', 'baseUrl'],
-        ['pw_cfg_api_key', 'apiKey'],
-        ['pw_cfg_model', 'model'],
-        ['pw_cfg_max_tokens', 'maxTokens'],
-    ]) {
-        const $el = $root.find(`#${id}`);
-        $el.val(state.cfg.customApi[key] ?? '').on('change', () => {
-            state.cfg.customApi = { ...state.cfg.customApi, [key]: $el.val() };
-            saveConfig(state.cfg);
-        });
-    }
-
-    $root.find('#pw_cfg_test_api').on('click', async () => {
-        const out = $root.find('#pw_cfg_test_result');
-        out.text('测试中…');
-        try {
-            const res = await testCustomApi(state.cfg);
-            out.text(`通了（${res.elapsedMs}ms）：${res.text}`);
-        } catch (e) {
-            out.text(`失败：${e?.message || e}`);
-        }
-    });
-
-    $root.find('#pw_cfg_open_panel').on('click', () => state.ui?.open?.());
-    $root.find('#pw_cfg_run').on('click', () => runGeneration({ label: '手动推进' }));
+    $root.find('#pw_cfg_open_panel').off('.pw').on('click.pw', () => state.ui?.open?.());
+    $root.find('#pw_cfg_run').off('.pw').on('click.pw', () => runGeneration({ label: '手动推进' }));
 }
 
 /* ---------------------------------------------------------------- 启动 */
