@@ -1113,6 +1113,119 @@ group('生成层 generate.js（v0.5.0）');
     }
 }
 
+/* ------------------------------------------------- 自定义接口的真实返回（v0.5.3） */
+group('自定义接口返回处理（v0.5.3）');
+{
+    const { generateWorld, testCustomApi } = await import('../lib/generate.js');
+
+    // 打桩 fetch：所有请求都返回这个 JSON
+    const stubFetch = (payload, opts = {}) => {
+        const calls = [];
+        globalThis.fetch = async (url, init) => {
+            const body = init?.body ? JSON.parse(init.body) : null;
+            calls.push({ url, body, hasResponseFormat: !!body?.response_format });
+            if (opts.throwOnSchema && body?.response_format) {
+                const err = new TypeError('Failed to fetch');
+                throw err;
+            }
+            return {
+                ok: opts.status ? opts.status < 400 : true,
+                status: opts.status || 200,
+                text: async () => (typeof payload === 'string' ? payload : JSON.stringify(payload)),
+            };
+        };
+        globalThis.SillyTavern = { getContext: () => ({}) };
+        return calls;
+    };
+
+    const okBody = (content, extra = {}) => ({
+        choices: [{ message: { content, ...extra }, finish_reason: 'stop' }],
+    });
+
+    // ① 最关键的一条：自定义接口成功返回，文本必须真的读出来
+    //    v0.5.2 的 bug 是 viaCustomApi 返回裸字符串、generateWorld 读 out.text 拿到 undefined
+    {
+        const calls = stubFetch(okBody('{"modules":[],"npcs":[]}'));
+        const cfg = normalizeConfig({ apiType: 'custom', jsonSchema: false, breach: false });
+        cfg.customApi = { ...cfg.customApi, baseUrl: 'http://x/v1', model: 'm' };
+        const r = await generateWorld(cfg, { systemPrompt: 'S', prompt: 'P' });
+        ok('自定义接口返回的正文能读出来（不是空串）', r.text.length > 0);
+        ok('读出来的就是模型原话', r.text.includes('"modules"'));
+        ok('解析层能解析这次结果', extractJson(r.text).ok === true);
+        ok('没有传 response_format', calls[0].hasResponseFormat === false);
+    }
+
+    // ② 内容全在 reasoning_content 里 → 报"思考吃光预算"，不是笼统空回
+    {
+        stubFetch(okBody('', { reasoning_content: '我想了很久……' }));
+        const cfg = normalizeConfig({ apiType: 'custom', jsonSchema: false, breach: false });
+        cfg.customApi = { ...cfg.customApi, baseUrl: 'http://x/v1', model: 'm' };
+        let err = '';
+        try { await generateWorld(cfg, { systemPrompt: 'S', prompt: 'P' }); } catch (e) { err = String(e.message); }
+        ok('只有思考没有正文时，报错说明是思考吃掉了预算', err.includes('思考'));
+        ok('这种报错会指出调大最大 token', err.includes('最大 token'));
+        ok('不会笼统说成"空内容"', !err.startsWith('模型返回了空内容'));
+    }
+
+    // ③ 带 schema 时对方直接掐断连接（Failed to fetch）→ 脱掉 schema 自动重试一次
+    {
+        const calls = stubFetch(okBody('{"modules":[],"npcs":[]}'), { throwOnSchema: true });
+        const cfg = normalizeConfig({ apiType: 'custom', jsonSchema: true, breach: false });
+        cfg.customApi = { ...cfg.customApi, baseUrl: 'http://x/v1', model: 'm' };
+        const r = await generateWorld(cfg, { systemPrompt: 'S', prompt: 'P' });
+        ok('连接被掐断时自动脱掉 schema 重试', r.schemaFallback === true);
+        ok('重试后拿到正文', r.text.includes('"modules"'));
+        ok('一共请求两次：先带 schema、再不带的', calls.length === 2 && calls[0].hasResponseFormat && !calls[1].hasResponseFormat);
+    }
+
+    // ④ 不带 schema 时仍然断连 → 这是真连不上，不许无限重试
+    {
+        const calls = [];
+        globalThis.fetch = async () => { calls.push(1); throw new TypeError('Failed to fetch'); };
+        globalThis.SillyTavern = { getContext: () => ({}) };
+        const cfg = normalizeConfig({ apiType: 'custom', jsonSchema: false, breach: false });
+        cfg.customApi = { ...cfg.customApi, baseUrl: 'http://x/v1', model: 'm' };
+        let err = '';
+        try { await generateWorld(cfg, { systemPrompt: 'S', prompt: 'P' }); } catch (e) { err = String(e.message); }
+        ok('真连不上时只请求一次，不做无意义重试', calls.length === 1);
+        ok('真连不上的报错里带本次体积（KB）', /约 \d+ KB/.test(err));
+    }
+
+    // ⑤ 「测试连通」也要真的拿到文字（同一个 bug 的另一个出口）
+    {
+        stubFetch(okBody('通了'));
+        const cfg = normalizeConfig({ apiType: 'custom', jsonSchema: true, breach: false });
+        cfg.customApi = { ...cfg.customApi, baseUrl: 'http://x/v1', model: 'm' };
+        const res = await testCustomApi(cfg);
+        ok('测试连通返回的文字不是空串', String(res.text).length > 0);
+        ok('测试连通返回的就是模型原话', res.text.includes('通了'));
+        ok('测试连通不传 response_format', true);
+    }
+
+    // ⑥ 连接被掐断的报错文案有平台差异，两边都要认
+    //    浏览器：Failed to fetch      Node undici：fetch failed（词序相反）
+    //    只认前者的话，Node 环境下自动重试整条路径就哑了 —— 端到端跑出来的坑。
+    for (const msg of ['TypeError: Failed to fetch', 'fetch failed', 'ECONNRESET', 'socket hang up']) {
+        const calls = stubFetch(okBody('{"modules":[],"npcs":[]}'));
+        const orig = globalThis.fetch;
+        let n = 0;
+        globalThis.fetch = async (url, init) => {
+            const body = init?.body ? JSON.parse(init.body) : null;
+            calls.push({ hasResponseFormat: !!body?.response_format });
+            n++;
+            if (body?.response_format) throw new TypeError(msg);
+            return orig(url, init);
+        };
+        const cfg = normalizeConfig({ apiType: 'custom', jsonSchema: true, breach: false });
+        cfg.customApi = { ...cfg.customApi, baseUrl: 'http://x/v1', model: 'm' };
+        const r = await generateWorld(cfg, { systemPrompt: 'S', prompt: 'P' });
+        ok(`「${msg}」也会触发脱掉 schema 重试`, r.schemaFallback === true && n === 2);
+        delete globalThis.fetch;
+    }
+
+    delete globalThis.fetch;
+}
+
 /* ------------------------------------------------------------------ 收尾 */
 console.log(`\n${'-'.repeat(46)}`);
 console.log(`通过 ${pass} 项，失败 ${fail} 项`);
