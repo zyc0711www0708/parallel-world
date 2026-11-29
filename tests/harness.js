@@ -148,10 +148,14 @@
 
     // models=1：把 fetch 换成一个假的 /models 接口，用来验证「拉取 → 下拉选择」这条路。
     // 真浏览器里跨域会被拦，所以只能在这里打桩。
-    if (params.get('models') === '1') {
+    // script=1 时顺便把酒馆的「检查更新」两个端点也打桩：真酒馆里它们是服务端去 git fetch，
+    // 这里没有服务端，只能假装有一个「有新版本」的仓库。
+    const stubModels = params.get('models') === '1';
+    if (stubModels || scripted) {
         const realFetch = window.fetch.bind(window);
         window.fetch = async (url, opts) => {
-            if (/\/models(\?|$)/i.test(String(url))) {
+            const s = String(url);
+            if (stubModels && /\/models(\?|$)/i.test(s)) {
                 return {
                     ok: true,
                     status: 200,
@@ -162,6 +166,20 @@
                         return '{"data":[{"id":"test-model-alpha"},{"id":"test-model-beta"}]}';
                     },
                 };
+            }
+            if (scripted && /\/api\/extensions\/version/.test(s)) {
+                // 假装：文件夹是 git 仓库、远端是 GitHub、本地落后一个提交
+                const payload = {
+                    currentBranchName: 'main',
+                    currentCommitHash: 'deadbee',
+                    isUpToDate: false,
+                    remoteUrl: 'https://github.com/zyc0711www0708/parallel-world',
+                };
+                return { ok: true, status: 200, async json() { return payload; }, async text() { return JSON.stringify(payload); } };
+            }
+            if (scripted && /\/api\/extensions\/update/.test(s)) {
+                const payload = { shortCommitHash: 'abc1234', extensionPath: '/x/parallel-world', isUpToDate: false, remoteUrl: 'https://github.com/zyc0711www0708/parallel-world' };
+                return { ok: true, status: 200, async json() { return payload; }, async text() { return JSON.stringify(payload); } };
             }
             return realFetch(url, opts);
         };
@@ -792,6 +810,43 @@
                 verdict.push(offNote === 'ok'
                     ? '关掉总开关后不再注入=过'
                     : `关掉总开关后不再注入=败(${offNote})`);
+
+                /* ---- v0.5.8：第一页的更新按钮 ----
+                   验四件事：① 总览页有「检查更新」；② 点了能查到「有新版本」并给出更新按钮；
+                   ③ 点更新后变成「已是最新」或给出「刷新页面后生效」；④ 全程不碰推进逻辑
+                   （上面的 lastGenRaw 与注入不能被这次检查改动）。 */
+                let upNote = 'ok';
+                try {
+                    document.querySelector('.pw-rail-btn[data-tab="ov"]')?.click();
+                    await new Promise(r => setTimeout(r, 150));
+                    const rawBefore2 = JSON.stringify(window.__harness.lastGenRaw || {});
+                    const promptBefore2 = window.__harness.extensionPrompt?.['pw_ext_parallel_world'] || '';
+                    const checkBtn = document.querySelector('[data-act="check-update"]');
+                    if (!checkBtn) upNote = '总览页没有更新按钮';
+                    else {
+                        checkBtn.click();
+                        await new Promise(r => setTimeout(r, 400));
+                        const afterCheck = document.body.innerText || '';
+                        if (!afterCheck.includes('更新到最新版')) upNote = `没显示「更新到最新版」（当前页面没出现该字样）`;
+                        else {
+                            const doBtn = document.querySelector('[data-act="do-update"]');
+                            if (!doBtn) upNote = '有新版却没给更新按钮';
+                            else {
+                                doBtn.click();
+                                await new Promise(r => setTimeout(r, 400));
+                                const afterUpdate = document.body.innerText || '';
+                                if (!/已拉到|已是最新/.test(afterUpdate)) upNote = '更新完没有结果提示';
+                            }
+                        }
+                        const rawAfter2 = JSON.stringify(window.__harness.lastGenRaw || {});
+                        const promptAfter2 = window.__harness.extensionPrompt?.['pw_ext_parallel_world'] || '';
+                        if (upNote === 'ok' && rawAfter2 !== rawBefore2) upNote = '检查更新时重发了推进请求';
+                        if (upNote === 'ok' && promptAfter2 !== promptBefore2) upNote = '检查更新时改了注入';
+                    }
+                } catch (e) { upNote = String(e?.message || e); }
+                verdict.push(upNote === 'ok'
+                    ? '第一页有更新按钮：能查、能拉、且不碰推进=过'
+                    : `第一页有更新按钮=败(${upNote})`);
 
                 lines.unshift(`harness: ${verdict.join(' ')}｜${ok.join(' + ')}`);
                 lines.push(`错误：${errors.length ? errors.join(' | ') : '无'}`);

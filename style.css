@@ -302,6 +302,8 @@
 .pw-detail { margin: 6px 0 0; color: #b6c2d4; line-height: 1.6; word-break: break-word; }
 .pw-hint { margin: 6px 0 0; color: #7c8ba1; font-size: 11.5px; line-height: 1.55; }
 .pw-error { margin: 6px 0 0; color: #f87171; font-size: 12px; line-height: 1.55; word-break: break-word; }
+/* 「已是最新」这类正面结论 */
+.pw-ok { margin: 6px 0 0; color: #34d399; font-size: 12px; line-height: 1.55; word-break: break-word; }
 
 .pw-preview {
     margin: 8px 0 0;

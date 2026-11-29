@@ -1447,7 +1447,143 @@ group('流式输出（v0.5.5）');
     delete globalThis.fetch;
 }
 
-/* ------------------------------------------------------------------ 收尾 */
+/* ----------------------------------------------- 更新（lib/update.js，v0.5.8） */
+{
+    group('检查更新（v0.5.8）');
+    const { checkUpdate, runUpdate, folderName } = await import('../lib/update.js');
+
+    // 假 fetch：按路径返回可控结果，并记下每次请求
+    // 只认 /api/ 那一段，忽略前面的 origin（扩展可能用绝对或相对 URL）
+    const apiKey = (url) => {
+        const s = String(url);
+        const i = s.indexOf('/api/');
+        return i >= 0 ? s.slice(i) : s;
+    };
+    const mkFetch = (handlers) => {
+        const calls = [];
+        const fn = async (url, opts) => {
+            const body = opts?.body ? JSON.parse(opts.body) : {};
+            calls.push({ url: String(url), body, headers: opts?.headers || {} });
+            // 读 manifest.json 这类静态文件不归 handler 管，装作读不到
+            const h = handlers[apiKey(url)] || handlers['*'];
+            const out = typeof h === 'function' ? h(body, calls) : h;
+            if (!out) return { ok: false, status: 404, statusText: 'Not Found', async text() { return 'Not Found'; } };
+            return {
+                ok: out.ok !== false,
+                status: out.status || 200,
+                statusText: out.statusText || 'OK',
+                async text() { return out.text ?? JSON.stringify(out.json ?? {}); },
+            };
+        };
+        return { fn, calls };
+    };
+
+    const fakeCtx = { getRequestHeaders: () => ({ 'X-CSRF-Token': 'abc' }) };
+
+    // ① 有新版本：isUpToDate=false
+    {
+        const { fn, calls } = mkFetch({
+            '/api/extensions/version': { json: { currentBranchName: 'main', currentCommitHash: '1234567890abcdef', isUpToDate: false, remoteUrl: 'https://github.com/x/y' } },
+        });
+        const realFetch = globalThis.fetch;
+        globalThis.fetch = fn;
+        const r = await checkUpdate(fakeCtx);
+        ok('有新版本时 state=behind', r.state === 'behind');
+        ok('带回了分支名和短 commit', r.branch === 'main' && r.commit === '1234567');
+        ok('问的是 /api/extensions/version', calls.some(c => c.url.includes('/api/extensions/version')));
+        // 注意：calls[0] 是读本地 manifest.json 那次，不是问版本那次
+        const apiCall = calls.find(c => c.url.includes('/api/extensions/version'));
+        ok('带上了酒馆的请求头（CSRF）', apiCall?.headers['X-CSRF-Token'] === 'abc');
+        globalThis.fetch = realFetch;
+    }
+
+    // ② 已是最新
+    {
+        const { fn } = mkFetch({
+            '/api/extensions/version': { json: { currentBranchName: 'main', currentCommitHash: 'abcdef1234', isUpToDate: true, remoteUrl: 'https://github.com/x/y' } },
+        });
+        const realFetch = globalThis.fetch;
+        globalThis.fetch = fn;
+        const r = await checkUpdate(fakeCtx);
+        ok('已是最新时 state=latest', r.state === 'latest');
+        globalThis.fetch = realFetch;
+    }
+
+    // ③ 不是 git 仓库：remoteUrl 为空，酒馆会回 isUpToDate:true —— 绝不能当成"已是最新"
+    {
+        const { fn } = mkFetch({
+            '/api/extensions/version': { json: { currentBranchName: '', currentCommitHash: '', isUpToDate: true, remoteUrl: '' } },
+        });
+        const realFetch = globalThis.fetch;
+        globalThis.fetch = fn;
+        const r = await checkUpdate(fakeCtx);
+        ok('手动装的那份 state=norepo，不能显示「已是最新」', r.state === 'norepo');
+        globalThis.fetch = realFetch;
+    }
+
+    // ④ 两次都失败（没权限）
+    {
+        const { fn, calls } = mkFetch({
+            '/api/extensions/version': { ok: false, status: 403, text: "You don't have permission" },
+        });
+        const realFetch = globalThis.fetch;
+        globalThis.fetch = fn;
+        const r = await checkUpdate(fakeCtx);
+        ok('问不到时 state=error', r.state === 'error');
+        ok('错误信息照抄服务端原文', /permission/.test(r.message));
+        const apiCalls = calls.filter(c => c.url.includes('/api/extensions/version'));
+        ok('global=false 和 true 各试了一次', apiCalls.length === 2, `实际=${apiCalls.length}`);
+        ok('第一次 global=false，第二次 global=true', apiCalls[0]?.body.global === false && apiCalls[1]?.body.global === true);
+        globalThis.fetch = realFetch;
+    }
+
+    // ⑤ 第一次（global:false）失败、第二次（global:true）成功 → 也能拿到结果
+    {
+        let n = 0;
+        const { fn } = mkFetch({
+            '/api/extensions/version': () => {
+                n++;
+                if (n === 1) return { ok: false, status: 404, text: 'Directory does not exist' };
+                return { json: { currentBranchName: 'main', currentCommitHash: 'deadbeef', isUpToDate: false, remoteUrl: 'https://github.com/x/y' } };
+            },
+        });
+        const realFetch = globalThis.fetch;
+        globalThis.fetch = fn;
+        const r = await checkUpdate(fakeCtx);
+        ok('第一次问不到就按 global:true 再问一次', r.state === 'behind');
+        globalThis.fetch = realFetch;
+    }
+
+    // ⑥ 执行更新
+    {
+        const { fn, calls } = mkFetch({
+            '/api/extensions/update': { json: { shortCommitHash: 'abc1234', extensionPath: '/x/y', isUpToDate: false } },
+        });
+        const realFetch = globalThis.fetch;
+        globalThis.fetch = fn;
+        const r = await runUpdate(fakeCtx);
+        ok('更新成功返回 ok', r.ok === true);
+        ok('带回短 commit', r.commit === 'abc1234');
+        ok('打的是 /api/extensions/update', calls[0].url.includes('/api/extensions/update'));
+        globalThis.fetch = realFetch;
+    }
+
+    // ⑦ 更新失败
+    {
+        const { fn } = mkFetch({ '/api/extensions/update': { ok: false, status: 500, text: 'Internal Server Error' } });
+        const realFetch = globalThis.fetch;
+        globalThis.fetch = fn;
+        const r = await runUpdate(fakeCtx);
+        ok('更新失败返回 ok=false 并带原因', r.ok === false && /Internal/.test(r.message));
+        globalThis.fetch = realFetch;
+    }
+
+    // ⑧ 文件夹名从模块 URL 反推，且必须退到 lib 之外（不是 "lib"）
+    {
+        const name = folderName();
+        ok('取到的是扩展文件夹名，不是 lib', name !== 'lib' && name.length > 0, `实际=${name}`);
+    }
+}
 console.log(`\n${'-'.repeat(46)}`);
 console.log(`通过 ${pass} 项，失败 ${fail} 项`);
 if (fail) {
