@@ -58,7 +58,13 @@ function reloadAll() {
     state.data = loadData();
     if (!state.data) state.data = emptyData();
     ensureSchedule(state.data, state.cfg);
-    applyInject(state.cfg, state.data);
+    // 关掉总开关时必须清注入，不能无条件写回去 —— 否则切换聊天/重载扩展会把
+    // 「已关闭」的世界状态重新塞进正文，看起来像还在用。
+    if (state.cfg.enabled) applyInject(state.cfg, state.data);
+    else {
+        clearTimers();
+        clearInject();
+    }
     state.ui?.refresh?.();
 }
 
@@ -155,6 +161,12 @@ async function runGeneration({ slots, singleId = null, label = '推进世界' } 
         let text = '';
         let parseError = '';
         for (let attempt = 1; attempt <= 2; attempt++) {
+            // 用户可能在这一次请求还没回来时就把总开关关了。
+            // 已经在飞的那一个请求拦不住（fetch / generateRaw 没有中断句柄），
+            // 但重试的那一次必须停手 —— 不然关掉之后还会再烧一次 token。
+            if (attempt > 1 && !state.cfg.enabled) {
+                throw new Error('总开关在推进过程中被关掉了，取消了自动重试。');
+            }
             const res = await generateWorld(state.cfg, { systemPrompt, prompt });
             state.lastRun = { at: new Date().toISOString(), elapsedMs: res.elapsedMs, via: res.via, attempt };
             text = res.text;
@@ -353,7 +365,10 @@ async function mountSettingsPanel() {
 function wireSettingsPanel($root) {
     const $enable = $root.find('#pw_cfg_enabled');
     $enable.prop('checked', state.cfg.enabled).off('.pw').on('change.pw', () => {
-        setConfig({ enabled: $enable.prop('checked') });
+        const on = $enable.prop('checked');
+        setConfig({ enabled: on });
+        // 和面板里那个开关保持一致：关掉就连排队中的自动推进定时器一起清掉。
+        if (!on) clearTimers();
         persist();
     });
 
@@ -374,7 +389,9 @@ function initOnce() {
     state.data = loadData();
     if (!state.data) state.data = emptyData();
     ensureSchedule(state.data, state.cfg);
-    applyInject(state.cfg, state.data);
+    // 同上：启动时如果开关是关的，就不要把世界状态塞进正文。
+    if (state.cfg.enabled) applyInject(state.cfg, state.data);
+    else clearInject();
 
     state.ui = mountUI({
         getState: () => state,
@@ -407,6 +424,7 @@ function initOnce() {
             },
             injectPreview: () => buildInjectText(state.cfg, state.data),
             applyInjectNow: () => applyInject(state.cfg, state.data),
+            stopTimers: () => clearTimers(),
             isDataEmpty: () => isDataEmpty(state.data),
         },
     });

@@ -589,6 +589,35 @@
                     ? '注入预览里保留想法与目标=过'
                     : `注入预览里保留想法与目标=败(有=${kept.join(',')})`);
 
+                /* ---- v0.4.9：关掉总开关后注入必须清空，切聊天也不能写回来 ---- */
+                // 用户报的现象：关掉平行世界后「感觉 API 还在用」，换模型才停。
+                // 真实原因是 reloadAll()/initOnce() 无条件 applyInject，关掉后切个聊天
+                // 又把世界状态塞回正文了。这条断言就是钉住它。
+                const KEY = 'pw_ext_parallel_world';
+                const enabler2 = document.querySelector('[data-act="toggle-enable"]');
+                let offNote = 'ok';
+                if (!enabler2) offNote = '没有总开关';
+                else {
+                    if (enabler2.checked) {
+                        enabler2.checked = false;
+                        enabler2.dispatchEvent(new Event('change', { bubbles: true }));
+                        await new Promise(r => setTimeout(r, 200));
+                    }
+                    const afterOff = window.__harness.extensionPrompt[KEY] || '';
+                    if (String(afterOff).trim()) offNote = `关掉后注入还有 ${afterOff.length} 字`;
+                    else {
+                        // 关着的时候模拟「切换聊天」：reloadAll 会被调，不写回来才算对
+                        window.__harness.extensionPrompt[KEY] = '（假装是上一次残留的注入）';
+                        ctx.eventSource.emit('chat_changed');
+                        await new Promise(r => setTimeout(r, 200));
+                        const afterChat = window.__harness.extensionPrompt[KEY] || '';
+                        if (String(afterChat).trim()) offNote = `切聊天后又被写回来了 ${afterChat.length} 字`;
+                    }
+                }
+                verdict.push(offNote === 'ok'
+                    ? '关掉总开关后不再注入=过'
+                    : `关掉总开关后不再注入=败(${offNote})`);
+
                 lines.unshift(`harness: ${verdict.join(' ')}｜${ok.join(' + ')}`);
                 lines.push(`错误：${errors.length ? errors.join(' | ') : '无'}`);
                 status.textContent = lines.join('\n');
