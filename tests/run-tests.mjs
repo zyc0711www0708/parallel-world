@@ -969,7 +969,7 @@ group('世界书（v0.5.1 自己遍历条目）');
     ok('老配置升级后单条上限走新默认', oldC.chatMessageMax === 3000);
     const v6 = normalizeConfig({ cfgVersion: 6, chatTurnBudget: 500 });
     ok('v6 配置里的 chatTurnBudget 被丢掉', !('chatTurnBudget' in v6));
-    ok('v6 配置升级到 v10', v6.cfgVersion === 10);
+    ok('v6 配置升级到 v11', v6.cfgVersion === 11);
 
     // ⑦ 边界夹取
     ok('单条上限负数归 0', normalizeConfig({ chatMessageMax: -100 }).chatMessageMax === 0);
@@ -1249,11 +1249,18 @@ group('注音档位 + 思考控制（v0.7.0）');
     }
 
     // ⑭ 配置白名单：不认识的值退回默认
-    ok('thinkLevel 白名单外退回 auto', normalizeConfig({ thinkLevel: 'max' }).thinkLevel === 'auto');
-    ok('nativeThinking 白名单外退回 follow', normalizeConfig({ nativeThinking: 'none' }).nativeThinking === 'follow');
+    // v0.8.0 起默认值对齐双马尾插件页：思考等级 low、原生思考 forbid。
+    ok('thinkLevel 白名单外退回 low', normalizeConfig({ thinkLevel: 'max' }).thinkLevel === 'low');
+    ok('nativeThinking 白名单外退回 forbid', normalizeConfig({ nativeThinking: 'none' }).nativeThinking === 'forbid');
     ok('breachMaskStyle=zhuyin 被接受', normalizeConfig({ breachMaskStyle: 'zhuyin' }).breachMaskStyle === 'zhuyin');
     ok('老配置的 breachMaskCodepoint=true 迁成 codepoint', normalizeConfig({ breachMaskCodepoint: true }).breachMaskStyle === 'codepoint');
-    ok('breachEscape=zhuyin 被接受', normalizeConfig({ breachEscape: 'zhuyin' }).breachEscape === 'zhuyin');
+    // v0.8.0：输入编码收成一个四选一。选注音 = 敏感词换注音，**不做整段转义**
+    // （整段注音会把 token 白烧一遍，双马尾也只是词级替换）。
+    const inZy = normalizeConfig({ breachInputMode: 'zhuyin', cfgVersion: 11 });
+    ok('输入编码选注音：打码风格跟着变注音', inZy.breachMaskStyle === 'zhuyin');
+    ok('输入编码选注音：整段转义保持关', inZy.breachEscape === 'off');
+    ok('输入编码选码点：整段转义跟着开', normalizeConfig({ breachInputMode: 'compact', cfgVersion: 11 }).breachEscape === 'compact');
+    ok('老配置的 breachEscape=zhuyin 迁成输入编码注音', normalizeConfig({ breachEscape: 'zhuyin' }).breachInputMode === 'zhuyin');
 }
 
 group('结构化输出 schema.js（v0.5.0）');
@@ -1655,7 +1662,7 @@ group('流式输出（v0.5.5）');
     {
         const old = normalizeConfig({ cfgVersion: 5, jsonSchema: true, breach: true });
         ok('老配置的 jsonSchema=true 升级后变成关', old.jsonSchema === false);
-        ok('老配置升级后 cfgVersion 变成 10', old.cfgVersion === 10);
+        ok('老配置升级后 cfgVersion 变成 11', old.cfgVersion === 11);
         const newer = normalizeConfig({ cfgVersion: 6, jsonSchema: true });
         ok('已经是 v6 的配置里用户自己打开的就保留', newer.jsonSchema === true);
     }

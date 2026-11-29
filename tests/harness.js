@@ -700,47 +700,53 @@
                     ? '破限开关能关能开=过'
                     : `破限开关能关能开=败(${breachNote})`);
 
-                /* ---- v0.6.0：破限独立页，每个小功能一个开关 ---- */
+                /* ---- v0.8.0：破限页照双马尾插件页重排（编号行 + 分段按钮）---- */
                 let pageNote = 'ok';
                 const entry = document.querySelector('[data-act="open-breach"]');
                 if (!entry) pageNote = '设置页没有打开破限设置的入口';
                 else {
                     entry.click();
                     await new Promise(r => setTimeout(r, 150));
+                    const seg = (key) => `[data-act="set-cfg"][data-key="${key}"]`;
                     const need = [
-                        ['[data-set="cfg:breachCleanLevel"]', '清洗档位'],
-                        ['input[data-act="breach-clean-jailbreak"]', '越狱清洗'],
-                        ['input[data-act="breach-clean-route"]', '防路由'],
-                        ['[data-set="cfg:breachCustomRules"]', '自定义清洗'],
-                        ['input[data-act="breach-mask"]', '打码'],
-                        ['[data-set="cfg:breachMaskStyle"]', '打码风格'],
-                        ['[data-set="cfg:breachEscape"]', '转义档位'],
-                        ['input[data-act="breach-escape-worldbook"]', '转义世界书'],
-                        ['input[data-act="breach-escape-history"]', '转义正文'],
-                        ['input[data-act="breach-padding"]', '中性填充'],
-                        ['[data-set="cfg:breachPaddingChars"]', '填充字数'],
-                        ['input[data-act="breach-think-repair"]', 'think 修补'],
                         ['[data-set="cfg:thinkLevel"]', '思考等级'],
-                        ['[data-set="cfg:nativeThinking"]', '原生思考'],
+                        ['[data-key="nativeThinking"]', '原生思考'],
+                        ['[data-key="breachPadding"]', '塞垃圾'],
+                        ['[data-set="cfg:breachPaddingChars"]', '填充字数'],
+                        ['[data-key="breachCleanRoute"]', '防路由'],
+                        ['[data-act="breach-level"]', '破甲'],
+                        ['[data-key="breachInputMode"]', '输入转义'],
+                        ['[data-key="breachThinkRepair"]', '输出侧小修'],
+                        ['[data-set="cfg:breachCustomRules"]', '自定义清洗'],
+                        ['[data-set="cfg:breachWords"]', '额外打码词'],
                     ];
                     const missing = need.filter(([sel]) => !document.querySelector(sel)).map(([, name]) => name);
                     if (missing.length) pageNote = `缺 ${missing.join('/')}`;
                     else {
-                        // 逐个点一遍所有开关，确认都能切换且不会把页面弄崩
-                        const switches = need.map(([sel]) => sel).filter(sel => sel.startsWith('input'));
-                        for (const sel of switches) {
-                            const box = document.querySelector(sel);
-                            const was = box.checked;
-                            box.click();
-                            await new Promise(r => setTimeout(r, 60));
-                            const now = document.querySelector(sel);
-                            if (!now) { pageNote = `${sel} 点完消失`; break; }
-                            if (now.checked === was) { pageNote = `${sel} 点了没变`; break; }
-                            now.click();
-                            await new Promise(r => setTimeout(r, 60));
-                            const backBox = document.querySelector(sel);
-                            if (!backBox) { pageNote = `${sel} 点回来时消失了`; break; }
-                            if (backBox.checked !== was) { pageNote = `${sel} 没点回来`; break; }
+                        // 分段按钮点一遍：取每组的第二项，点了要变成 pw-on，再点回第一项
+                        const groups = ['nativeThinking', 'breachPadding', 'breachCleanRoute', 'breachInputMode', 'breachThinkRepair'];
+                        for (const key of groups) {
+                            const btns = document.querySelectorAll(`[data-act="set-cfg"][data-key="${key}"]`);
+                            if (btns.length < 2) { pageNote = `${key} 分段按钮不足两个`; break; }
+                            const target = btns[1];
+                            target.click();
+                            await new Promise(r => setTimeout(r, 80));
+                            const now = document.querySelector(`[data-act="set-cfg"][data-key="${key}"].pw-on`);
+                            if (!now || now.dataset.val !== target.dataset.val) { pageNote = `${key} 点了没选中`; break; }
+                            const first = document.querySelector(`[data-act="set-cfg"][data-key="${key}"]`);
+                            first.click();
+                            await new Promise(r => setTimeout(r, 80));
+                            const back = document.querySelector(`[data-act="set-cfg"][data-key="${key}"].pw-on`);
+                            if (!back || back.dataset.val !== first.dataset.val) { pageNote = `${key} 没点回来`; break; }
+                        }
+                        // 破甲与输入转义也各点一次（它们走单独的 act）
+                        for (const act of ['breach-level']) {
+                            const btns = document.querySelectorAll(`[data-act="${act}"]`);
+                            if (btns.length < 3) { pageNote = `${act} 按钮不足`; break; }
+                            btns[2].click();
+                            await new Promise(r => setTimeout(r, 80));
+                            const now = document.querySelector(`[data-act="${act}"].pw-on`);
+                            if (!now || now.dataset.val !== btns[2].dataset.val) { pageNote = `${act} 点了没选中`; break; }
                         }
                     }
                     if (pageNote === 'ok') {
