@@ -130,8 +130,7 @@ async function runGeneration({ slots, singleId = null, label = '推进世界' } 
             wbText = wb.text || '';
             if (wb.error) log('世界书：', wb.error);
             else if (wb.count) {
-                const cut = Number(wb.raw) > wbText.length ? `（原本 ${wb.raw} 字，按上限裁到 ${wbText.length} 字）` : '';
-                log(`世界书：命中 ${wb.count} 段，共 ${wbText.length} 字${cut}`);
+                log(`世界书：命中 ${wb.count} 段，共 ${wbText.length} 字`);
             }
         } catch (e) {
             log('读世界书出错（已忽略）', e);

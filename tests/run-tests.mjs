@@ -4,7 +4,7 @@
  * 跑法：node tests/run-tests.mjs
  */
 
-import { normalizeConfig, DEFAULT_CONFIG } from '../lib/config.js';
+import { normalizeConfig, DEFAULT_CONFIG, turnsToMessages } from '../lib/config.js';
 import { extractJson, shapeResult, normalizeImpact, clampProgress } from '../lib/parse.js';
 import { advanceTurn, applyResult, effectiveImpact, looksLikeInventedCalendar, missingSlotCount, sortForInject } from '../lib/engine.js';
 import { buildInjectText, applyInject, INJECT_KEY } from '../lib/inject.js';
@@ -247,7 +247,7 @@ group('提示词层 prompt.js');
     ok('没有该标签时不动原文', stripExclusionTags('普通正文', [{ start: '<fox_tip>', end: '</fox_tip>' }]) === '普通正文');
     ok('也接受纯标签名写法', stripExclusionTags('<fox_selc>a</fox_selc>后面', ['<fox_selc>']) === '后面');
 
-    const cfg = normalizeConfig({ chatHistoryLimit: 10, eventWordMin: 100, eventWordMax: 300 });
+    const cfg = normalizeConfig({ chatHistoryTurns: 10, eventWordMin: 100, eventWordMax: 300 });
     const data = {
         turn: 3, worldClock: '第 2 日', globalState: { title: '平稳', detail: '' },
         modules: [{ id: 'a', title: '已有事件', type: 'event', impactLevel: 'mid', remainingTurns: 2, lifecycleState: 'ready', currentState: '状态', detail: '细节' }],
@@ -263,7 +263,7 @@ group('提示词层 prompt.js');
     ok('历史里的隐藏标签被剥掉', !built.prompt.includes('给模型看的提示'));
     ok('历史正文保留', built.prompt.includes('市集很吵'));
 
-    const cfgNoSlots = normalizeConfig({ chatHistoryLimit: 10 });
+    const cfgNoSlots = normalizeConfig({ chatHistoryTurns: 10 });
     const b2 = buildAdvancePrompt(cfgNoSlots, data, globalThis.SillyTavern.getContext(), { slots: 0 });
     ok('名额为 0 时要求不新增', b2.prompt.includes('不新增事件'));
 
@@ -312,7 +312,7 @@ group('提示词层 prompt.js');
         characterId: 0,
     };
     installFakeST(cardCtx);
-    const clues = worldClues(globalThis.SillyTavern.getContext(), normalizeConfig({ chatHistoryLimit: 10 }));
+    const clues = worldClues(globalThis.SillyTavern.getContext(), normalizeConfig({ chatHistoryTurns: 10 }));
     ok('从角色卡/正文抽出完整历法样例',
         clues.clocks.some(c => /斗罗历\s*2888\s*年/.test(c)),
         `实得 ${JSON.stringify(clues.clocks)}`);
@@ -609,9 +609,11 @@ group('世界书（v0.4.5）');
     const wbOff = await collectWorldbook(normalizeConfig({ worldbook: false }), ctx);
     ok('关掉世界书开关时不读', wbOff.text === '' && wbOff.error === '');
 
-    // ② 预算填 0 也不读
-    const wbZero = await collectWorldbook(normalizeConfig({ worldbookBudget: 0 }), ctx);
-    ok('预算填 0 时不读', wbZero.text === '');
+    // ② 关掉开关时不读
+    let offCalled = 0;
+    const ctxOff = { ...ctx, getWorldInfoPrompt: async () => { offCalled++; return { worldInfoBefore: 'x', worldInfoAfter: '', worldInfoDepth: [] }; } };
+    const wbOff2 = await collectWorldbook(normalizeConfig({ worldbook: false }), ctxOff);
+    ok('关掉世界书开关时一个字都不读', wbOff2.text === '' && wbOff2.count === 0 && offCalled === 0);
 
     // ③ 正常读：能拿到条目、倒序的 chat、isDryRun 必须是 true、带 globalScanData
     let seen = null;
@@ -635,30 +637,20 @@ group('世界书（v0.4.5）');
     ok('globalScanData 带了角色描述', String(seen.scanData.characterDescription).includes('大三学生'));
     ok('globalScanData 带了用户人设', String(seen.scanData.personaDescription).includes('程序员'));
 
-    // ④ 超预算要截断并留提示，而且**总长不能超预算**（以前只留 72%，白丢三分之一）
+    // ④ v0.4.7：世界书不再有字数上限，命中多少就全用多少
     const long = 'A'.repeat(500);
     const ctxHuge = {
         ...ctx,
         getWorldInfoPrompt: async () => ({ worldInfoBefore: long, worldInfoAfter: long, worldInfoDepth: [] }),
     };
-    const wbHuge = await collectWorldbook(normalizeConfig({ worldbookBudget: 100 }), ctxHuge);
-    ok('超预算会被截断', wbHuge.text.length < 400);
-    ok('截断处有提示文字', wbHuge.text.includes('世界书还有'));
-    ok('截断后总长不超过预算', wbHuge.text.length <= 100);
-    ok('裁剪后仍尽量贴满预算（≥90%）', wbHuge.text.length >= 90);
-    ok('报告了裁剪前的原始字数', wbHuge.raw === 1002);
+    const wbHuge = await collectWorldbook(normalizeConfig({}), ctxHuge);
+    ok('世界书不再按字数裁剪（1002 字全保留）', wbHuge.text.length === 1002 && !wbHuge.text.includes('世界书还有'));
+    ok('报告了原始字数', wbHuge.raw === 1002);
+    // 老配置里残留的 worldbookBudget / worldbookUnlimited 一律不再影响结果
+    const wbOldCfg = await collectWorldbook(normalizeConfig({ worldbookBudget: 100, worldbookUnlimited: false, cfgVersion: 4 }), ctxHuge);
+    ok('老的 worldbookBudget 配置不再生效', wbOldCfg.text.length === 1002);
 
-    // ④-b 刚好在预算内就一点都不动
-    const exact = 'B'.repeat(99);
-    const ctxExact = { ...ctx, getWorldInfoPrompt: async () => ({ worldInfoBefore: exact, worldInfoAfter: '', worldInfoDepth: [] }) };
-    const wbExact = await collectWorldbook(normalizeConfig({ worldbookBudget: 100 }), ctxExact);
-    ok('没超预算时原样保留、不加提示', wbExact.text === exact);
-
-    // ④-c 勾了「不限」就一个字都不砍
-    const wbUnlimited = await collectWorldbook(normalizeConfig({ worldbookBudget: 100, worldbookUnlimited: true }), ctxHuge);
-    ok('勾了不限就不砍字数', wbUnlimited.text.length === 1002 && !wbUnlimited.text.includes('世界书还有'));
-
-    // ④-d 深度条目是 {entries:[...]} 形状，不能只读 content
+    // ④-b 深度条目是 {entries:[...]} 形状，不能只读 content
     const ctxDepth = {
         ...ctx,
         getWorldInfoPrompt: async () => ({
@@ -669,15 +661,15 @@ group('世界书（v0.4.5）');
     const wbDepth = await collectWorldbook(normalizeConfig({}), ctxDepth);
     ok('深度条目按 entries 数组读全', wbDepth.text.includes('深度A') && wbDepth.text.includes('深度B'));
 
-    // ④-e 扫码条数不能比 chatHistoryLimit 少（它是给模型看的轮数，不是扫世界书的条数）
+    // ④-c 世界书扫描条数不跟着「读几轮」缩（轮数是喂模型的，扫描靠关键词）
     let scannedLen = 0;
     const ctxMany = {
         ...ctx,
         chat: Array.from({ length: 40 }, (_, i) => ({ is_user: i % 2 === 0, name: i % 2 ? '苏露璃' : '我', mes: `第${i}条` })),
         getWorldInfoPrompt: async (chat) => { scannedLen = chat.length; return { worldInfoBefore: 'x', worldInfoAfter: '', worldInfoDepth: [] }; },
     };
-    await collectWorldbook(normalizeConfig({ chatHistoryLimit: 3 }), ctxMany);
-    ok('世界书扫描条数不受 chatHistoryLimit 缩小（至少 24 条）', scannedLen >= 24);
+    await collectWorldbook(normalizeConfig({ chatHistoryTurns: 2 }), ctxMany);
+    ok('世界书扫描条数不受「读几轮」缩小（至少 24 条）', scannedLen >= 24);
 
     // ⑤ 酒馆版本太老没有这个函数：不能崩，只报一句
     const wbNoApi = await collectWorldbook(normalizeConfig({}), { ...ctx, getWorldInfoPrompt: undefined });
@@ -698,6 +690,62 @@ group('世界书（v0.4.5）');
     ok('世界书内容进到了推进提示里', built.prompt.includes('三层次卧'));
     ok('带【世界书设定】小标题', built.prompt.includes('【世界书设定'));
     ok('说明了这是既定设定不是猜测', built.prompt.includes('既定设定'));
+}
+
+/* --------------------------------------------------- 读最近几轮正文（v0.4.7） */
+{
+    const mkChat = (n) => Array.from({ length: n }, (_, i) => ({ is_user: i % 2 === 0, name: i % 2 ? '苏露璃' : '我', mes: `第${i}条` }));
+
+    // ① 标准交替：10 条 = 5 轮
+    ok('交替 10 条取 3 轮 = 6 条', turnsToMessages({ chat: mkChat(10) }, 3) === 6);
+    ok('交替 10 条取 5 轮 = 10 条', turnsToMessages({ chat: mkChat(10) }, 5) === 10);
+    ok('要的轮数比聊天还多时全给', turnsToMessages({ chat: mkChat(10) }, 99) === 10);
+
+    // ② 角色一次连说好几句时不能缩水
+    const chatBurst = [
+        { is_user: true, mes: 'u1' }, { is_user: false, mes: 'c1' }, { is_user: false, mes: 'c2' }, { is_user: false, mes: 'c3' },
+        { is_user: true, mes: 'u2' }, { is_user: false, mes: 'c4' },
+        { is_user: true, mes: 'u3' }, { is_user: false, mes: 'c5' },
+    ];
+    const take2 = turnsToMessages({ chat: chatBurst }, 2);
+    ok('角色连说时按用户发话数轮（取 2 轮正好从 u2 起）', take2 === 4);
+    ok('取 2 轮的切片内容对得上', chatBurst.slice(chatBurst.length - take2).map(x => x.mes).join(',') === 'u2,c4,u3,c5');
+
+    // ③ 边界
+    ok('轮数填 0 = 全部', turnsToMessages({ chat: mkChat(9) }, 0) === Infinity);
+    ok('轮数填负数 = 全部', turnsToMessages({ chat: mkChat(9) }, -3) === Infinity);
+    ok('空聊天返回 0', turnsToMessages({ chat: [] }, 3) === 0);
+    ok('一条用户消息都没有时全给', turnsToMessages({ chat: [{ is_user: false, mes: 'a' }] }, 3) === 1);
+
+    // ④ 配置迁移：老的「条数」要折成「轮数」
+    ok('老配置 chatHistoryLimit=10 迁移成 5 轮', normalizeConfig({ cfgVersion: 3, chatHistoryLimit: 10 }).chatHistoryTurns === 5);
+    ok('老配置没填过就用默认 10 轮', normalizeConfig({ cfgVersion: 3 }).chatHistoryTurns === 10);
+    ok('新配置按填的走', normalizeConfig({ cfgVersion: 4, chatHistoryTurns: 25 }).chatHistoryTurns === 25);
+    ok('轮数上限被夹到 200', normalizeConfig({ cfgVersion: 4, chatHistoryTurns: 9999 }).chatHistoryTurns === 200);
+    ok('轮数负值归 0', normalizeConfig({ cfgVersion: 4, chatHistoryTurns: -5 }).chatHistoryTurns === 0);
+
+    // ⑤ 世界书配置项确实没了
+    const c = normalizeConfig({});
+    ok('worldbookBudget 已从配置里移除', !('worldbookBudget' in c));
+    ok('worldbookUnlimited 已从配置里移除', !('worldbookUnlimited' in c));
+    ok('世界书开关默认开着', c.worldbook === true);
+
+    // ⑥ 轮数真的影响喂给模型的量（总量硬顶不再卡死在 2600 字）
+    // 每条塞满 300 字，否则短消息总长还不够旧那个 2600 字封顶，测不出差别。
+    // 120 条 = 60 轮（下标偶数的是用户）；读 3 轮取最后 6 条、读 30 轮取最后 60 条、填 0 取全部 120 条。
+    const mkLong = (n) => Array.from({ length: n }, (_, i) => ({ is_user: i % 2 === 0, name: i % 2 ? '苏露璃' : '我', mes: `第${i}条` + '字'.repeat(300) }));
+    const dataTurn = { turn: 5, modules: [], npcs: [], npcRelations: [], inject: { globalSummary: '', moduleSummaries: [] }, factionReputation: {}, globalState: { title: '', detail: '' }, worldClock: '', dice: { nextTurn: 0, log: [], last: null } };
+    const ctxBig = { ...globalThis.SillyTavern.getContext(), chat: mkLong(120) };
+    const p3 = buildAdvancePrompt(normalizeConfig({ chatHistoryTurns: 3 }), dataTurn, ctxBig, { slots: 1 }).prompt;
+    const p30 = buildAdvancePrompt(normalizeConfig({ chatHistoryTurns: 30 }), dataTurn, ctxBig, { slots: 1 }).prompt;
+    const pAll = buildAdvancePrompt(normalizeConfig({ chatHistoryTurns: 0 }), dataTurn, ctxBig, { slots: 1 }).prompt;
+    ok('读 3 轮能拿到最新那条', p3.includes('第119条'));
+    ok('读 3 轮拿不到更早的（第 100 条不在）', !p3.includes('第100条'));
+    ok('读 30 轮能看到第 60 条', p30.includes('第60条'));
+    ok('读 30 轮还看不到最开头的第 0 条', !p30.includes('第0条'));
+    ok('填 0 = 全部，能看到第 0 条', pAll.includes('第0条'));
+    ok('读 30 轮比读 3 轮长', p30.length > p3.length + 800);
+    ok('填 0 比读 30 轮还长', pAll.length > p30.length);
 }
 
 /* ------------------------------------------------------------------ 收尾 */

@@ -526,36 +526,25 @@
                 /* ---- v0.4.5：一致性开关 / 世界书卡 / 字数下限 / 事件详情页 ---- */
                 const consChk = document.querySelector('input[data-act="consistency"]');
                 const wbChk = document.querySelector('input[data-act="worldbook"]');
-                const wbBudget = document.querySelector('[data-set="cfg:worldbookBudget"]');
                 const minInput = document.querySelector('[data-set="cfg:npcFieldMin"]');
                 const maxInput = document.querySelector('[data-set="cfg:npcFieldMax"]');
-                verdict.push(consChk && wbChk && wbBudget && minInput && maxInput
+                verdict.push(consChk && wbChk && minInput && maxInput
                     ? '一致性/世界书/字数下限控件都在=过'
-                    : `一致性/世界书/字数下限控件都在=败(一致性=${!!consChk} 世界书=${!!wbChk} 预算=${!!wbBudget} 下限=${!!minInput} 上限=${!!maxInput})`);
+                    : `一致性/世界书/字数下限控件都在=败(一致性=${!!consChk} 世界书=${!!wbChk} 下限=${!!minInput} 上限=${!!maxInput})`);
                 verdict.push(minInput && String(minInput.value) === '60' && maxInput && String(maxInput.value) === '200'
                     ? '字数默认 60~200=过'
                     : `字数默认 60~200=败(下限=${minInput?.value} 上限=${maxInput?.value})`);
 
-                /* ---- v0.4.6：世界书「不限字数」开关 ---- */
-                const wbUnl = document.querySelector('input[data-act="worldbook-unlimited"]');
-                verdict.push(wbUnl && !wbUnl.checked && wbBudget && !wbBudget.disabled
-                    ? '不限字数开关默认关、预算框可编辑=过'
-                    : `不限字数开关默认关、预算框可编辑=败(有开关=${!!wbUnl} 勾了=${wbUnl?.checked} 灰了=${wbBudget?.disabled})`);
-                if (wbUnl) {
-                    wbUnl.click();
-                    await new Promise(r => setTimeout(r, 120));
-                    const unl2 = document.querySelector('input[data-act="worldbook-unlimited"]');
-                    const bud2 = document.querySelector('[data-set="cfg:worldbookBudget"]');
-                    verdict.push(unl2?.checked === true && bud2?.disabled === true
-                        ? '勾上不限后预算框变灰=过'
-                        : `勾上不限后预算框变灰=败(勾=${unl2?.checked} 灰=${bud2?.disabled})`);
-                    unl2?.click();
-                    await new Promise(r => setTimeout(r, 120));
-                    const bud3 = document.querySelector('[data-set="cfg:worldbookBudget"]');
-                    verdict.push(bud3 && !bud3.disabled && String(bud3.value) === '3000'
-                        ? '取消不限后预算值原样回来=过'
-                        : `取消不限后预算值原样回来=败(值=${bud3?.value} 灰=${bud3?.disabled})`);
-                }
+                /* ---- v0.4.7：世界书不再有字数上限，聊天按「轮」可调 ---- */
+                const wbBudgetGone = document.querySelector('[data-set="cfg:worldbookBudget"]');
+                const wbUnlGone = document.querySelector('input[data-act="worldbook-unlimited"]');
+                verdict.push(!wbBudgetGone && !wbUnlGone
+                    ? '世界书的字数上限与不限开关都已移除=过'
+                    : `世界书的字数上限与不限开关都已移除=败(预算框=${!!wbBudgetGone} 不限开关=${!!wbUnlGone})`);
+                const turnsInput = document.querySelector('[data-set="cfg:chatHistoryTurns"]');
+                verdict.push(turnsInput && String(turnsInput.value) === '10'
+                    ? '读最近几轮默认 10=过'
+                    : `读最近几轮默认 10=败(值=${turnsInput?.value})`);
 
                 /* ---- 事件详情二级页：点事件卡进去，只显示这一条，关掉回列表 ---- */
                 // 先切到事件页签
