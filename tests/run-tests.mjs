@@ -631,101 +631,240 @@ group('角色一致性（v0.4.5）');
         builtWords.systemPrompt.includes('不用删') || builtWords.systemPrompt.includes('多几个字'));
 }
 
-/* ------------------------------------------------ 世界书（v0.4.5） */
+/* ------------------------------------------------ 世界书（v0.5.1 方案 B） */
 
-group('世界书（v0.4.5）');
+group('世界书（v0.5.1 自己遍历条目）');
 {
-    const ctx = {
-        characters: [{ name: '苏露璃', description: '大三学生', personality: '含蓄', scenario: '' }],
+    const char = {
+        name: '苏露璃',
+        avatar: 'sululi.png',
+        data: {
+            description: '大三学生，住三层次卧',
+            personality: '含蓄',
+            scenario: '',
+            extensions: { world: '斗罗宇宙' },
+        },
+    };
+    const baseCtx = {
+        characters: [char],
         characterId: 0,
         chat: [{ is_user: true, name: '我', mes: '今天一起去图书馆。' }],
         maxContext: 8192,
         powerUserSettings: { persona_description: '用户是个程序员' },
     };
-    const data = { modules: [], npcs: [], inject: {}, turn: 2 };
 
-    // ① 关掉开关时一个字都不去读
-    const wbOff = await collectWorldbook(normalizeConfig({ worldbook: false }), ctx);
-    ok('关掉世界书开关时不读', wbOff.text === '' && wbOff.error === '');
+    /** 造假的世界书库：{ 书名: { entries: { uid: entry } } } */
+    const mkBooks = (books) => async (name) => books[name] || null;
 
-    // ② 关掉开关时不读
-    let offCalled = 0;
-    const ctxOff = { ...ctx, getWorldInfoPrompt: async () => { offCalled++; return { worldInfoBefore: 'x', worldInfoAfter: '', worldInfoDepth: [] }; } };
-    const wbOff2 = await collectWorldbook(normalizeConfig({ worldbook: false }), ctxOff);
-    ok('关掉世界书开关时一个字都不读', wbOff2.text === '' && wbOff2.count === 0 && offCalled === 0);
-
-    // ③ 正常读：能拿到条目、倒序的 chat、isDryRun 必须是 true、带 globalScanData
-    let seen = null;
-    const ctxFull = {
-        ...ctx,
-        getWorldInfoPrompt: async (chat, maxContext, isDryRun, scanData) => {
-            seen = { chat, isDryRun, scanData };
-            return {
-                worldInfoBefore: '【设定】苏露璃住三层次卧。',
-                worldInfoAfter: '【设定】这栋楼是老公寓，夜里会停电。',
-                worldInfoDepth: [{ content: '【深度】楼下便利店二十四小时。' }],
-            };
-        },
+    // ① 关掉开关时一个字都不读
+    let loaded = 0;
+    const ctxOff = {
+        ...baseCtx,
+        loadWorldInfo: async () => { loaded++; return null; },
+        getWorldInfoPrompt: async () => { loaded++; return {}; },
     };
-    const wb = await collectWorldbook(normalizeConfig({}), ctxFull);
-    ok('读到了世界书内容', wb.text.includes('三层次卧') && wb.text.includes('夜里会停电'));
-    ok('深度条目也合进来了', wb.text.includes('二十四小时'));
-    ok('统计条目数大于 0', wb.count > 0);
-    ok('isDryRun 传的是 true（不能污染酒馆状态）', seen.isDryRun === true);
-    ok('chat 是倒序传的（新的在前）', seen.chat.length === 1);
-    ok('globalScanData 带了角色描述', String(seen.scanData.characterDescription).includes('大三学生'));
-    ok('globalScanData 带了用户人设', String(seen.scanData.personaDescription).includes('程序员'));
+    const wbOff = await collectWorldbook(normalizeConfig({ worldbook: false }), ctxOff);
+    ok('关掉世界书开关时不读任何一本', wbOff.text === '' && wbOff.count === 0 && loaded === 0);
 
-    // ④ v0.4.7：世界书不再有字数上限，命中多少就全用多少
-    const long = 'A'.repeat(500);
-    const ctxHuge = {
-        ...ctx,
-        getWorldInfoPrompt: async () => ({ worldInfoBefore: long, worldInfoAfter: long, worldInfoDepth: [] }),
-    };
-    const wbHuge = await collectWorldbook(normalizeConfig({}), ctxHuge);
-    ok('世界书不再按字数裁剪（1002 字全保留）', wbHuge.text.length === 1002 && !wbHuge.text.includes('世界书还有'));
-    ok('报告了原始字数', wbHuge.raw === 1002);
-    // 老配置里残留的 worldbookBudget / worldbookUnlimited 一律不再影响结果
-    const wbOldCfg = await collectWorldbook(normalizeConfig({ worldbookBudget: 100, worldbookUnlimited: false, cfgVersion: 4 }), ctxHuge);
-    ok('老的 worldbookBudget 配置不再生效', wbOldCfg.text.length === 1002);
-
-    // ④-b 深度条目是 {entries:[...]} 形状，不能只读 content
-    const ctxDepth = {
-        ...ctx,
-        getWorldInfoPrompt: async () => ({
-            worldInfoBefore: '', worldInfoAfter: '',
-            worldInfoDepth: [{ depth: 2, role: 0, entries: ['【深度A】', '【深度B】'] }],
+    // ② 常驻条目（constant=true，界面上蓝灯）无条件收，不靠关键词
+    const ctxConst = {
+        ...baseCtx,
+        loadWorldInfo: mkBooks({
+            斗罗宇宙: {
+                entries: {
+                    1: { uid: 1, comment: '世界背景', content: '斗罗历2888年，魂师等级森严。', constant: true, key: [] },
+                    2: { uid: 2, comment: '无关条目', content: '这条关键词不出现。', constant: false, key: ['绝不出现的词'] },
+                },
+            },
         }),
     };
-    const wbDepth = await collectWorldbook(normalizeConfig({}), ctxDepth);
-    ok('深度条目按 entries 数组读全', wbDepth.text.includes('深度A') && wbDepth.text.includes('深度B'));
+    const wbConst = await collectWorldbook(normalizeConfig({}), ctxConst);
+    ok('常驻条目（constant）无条件收进来', wbConst.text.includes('魂师等级森严'));
+    ok('关键词没命中的条目不收', !wbConst.text.includes('这条关键词不出现'));
+    ok('诊断里常驻计数为 1', (wbConst.diag || {}).constant === 1);
 
-    // ④-c 世界书扫描条数不跟着「读几轮」缩（轮数是喂模型的，扫描靠关键词）
-    let scannedLen = 0;
-    const ctxMany = {
-        ...ctx,
-        chat: Array.from({ length: 40 }, (_, i) => ({ is_user: i % 2 === 0, name: i % 2 ? '苏露璃' : '我', mes: `第${i}条` })),
-        getWorldInfoPrompt: async (chat) => { scannedLen = chat.length; return { worldInfoBefore: 'x', worldInfoAfter: '', worldInfoDepth: [] }; },
+    // ③ 关键词命中：只扫「最近几轮正文」以外，还必须扫到角色卡字段
+    const ctxKey = {
+        ...baseCtx,
+        chat: [
+            { is_user: true, name: '我', mes: '我们去看流星雨吧。' },
+            { is_user: false, name: '苏露璃', mes: '好啊，带上热可可。' },
+        ],
+        loadWorldInfo: mkBooks({
+            斗罗宇宙: {
+                entries: {
+                    1: { uid: 1, comment: '热可可', content: '热可可是她最喜欢的饮料。', constant: false, key: ['热可可'] },
+                    2: { uid: 2, comment: '程序员', content: '用户是写代码的。', constant: false, key: ['程序员'] },
+                    3: { uid: 3, comment: '流星雨', content: '流星雨在这个世界叫魂光雨。', constant: false, key: ['流星雨'] },
+                },
+            },
+        }),
     };
-    await collectWorldbook(normalizeConfig({ chatHistoryTurns: 2 }), ctxMany);
-    ok('世界书扫描条数不受「读几轮」缩小（至少 24 条）', scannedLen >= 24);
+    const wbKey = await collectWorldbook(normalizeConfig({ chatHistoryTurns: 5 }), ctxKey);
+    ok('关键词命中正文的条目收进来', wbKey.text.includes('最喜欢的饮料'));
+    ok('关键词命中用户人设的条目也收进来', wbKey.text.includes('写代码的'));
+    ok('诊断里命中计数为 3', (wbKey.diag || {}).matched === 3);
 
-    // ⑤ 酒馆版本太老没有这个函数：不能崩，只报一句
-    const wbNoApi = await collectWorldbook(normalizeConfig({}), { ...ctx, getWorldInfoPrompt: undefined });
-    ok('没有 getWorldInfoPrompt 时不抛异常', wbNoApi.text === '' && !!wbNoApi.error);
+    // ④ 扫描深度不再被酒馆的 world_info_depth=2 卡住：10 轮前才出现的词也能命中
+    const longChat = [];
+    for (let i = 0; i < 30; i++) {
+        longChat.push({ is_user: i % 2 === 0, name: i % 2 ? '苏露璃' : '我', mes: `第${i}条闲聊` });
+    }
+    longChat[0].mes = '很久以前说过一句「紫电魂环」，后面再没提过。';
+    const ctxDeep = {
+        ...baseCtx,
+        chat: longChat,
+        loadWorldInfo: mkBooks({
+            斗罗宇宙: {
+                entries: {
+                    1: { uid: 1, comment: '紫电魂环', content: '紫电魂环是她的第九魂环。', constant: false, key: ['紫电魂环'] },
+                },
+            },
+        }),
+    };
+    const wbDeep = await collectWorldbook(normalizeConfig({ chatHistoryTurns: 20 }), ctxDeep);
+    ok('30 条聊天里最早那条命中的条目也能读到（不受 scanDepth=2 限制）', wbDeep.text.includes('第九魂环'));
 
-    // ⑥ 读世界书抛错也要兜住
-    const ctxBoom = { ...ctx, getWorldInfoPrompt: async () => { throw new Error('炸了'); } };
-    const wbBoom = await collectWorldbook(normalizeConfig({}), ctxBoom);
-    ok('读世界书出错被兜住', wbBoom.text === '' && wbBoom.error.includes('炸了'));
+    // ⑤ vectorized / disable / 空内容 / 自己写的条目都要跳过
+    const ctxSkip = {
+        ...baseCtx,
+        loadWorldInfo: mkBooks({
+            斗罗宇宙: {
+                entries: {
+                    1: { uid: 1, comment: '向量条目', content: '向量内容不该收', vectorized: true, constant: true },
+                    2: { uid: 2, comment: '禁用条目', content: '禁用内容不该收', disable: true, constant: true },
+                    3: { uid: 3, comment: '空条目', content: '   ', constant: true },
+                    4: { uid: 4, comment: '【平行世界】NPC幕后生活', content: '自己写的条目不该收', constant: true },
+                },
+            },
+        }),
+    };
+    const wbSkip = await collectWorldbook(normalizeConfig({}), ctxSkip);
+    ok('vectorized 条目跳过', !wbSkip.text.includes('向量内容不该收'));
+    ok('disable 条目跳过', !wbSkip.text.includes('禁用内容不该收'));
+    ok('空内容跳过', !wbSkip.text.includes('空条目'));
+    ok('自己写的条目跳过（不自我循环）', !wbSkip.text.includes('自己写的条目不该收'));
 
-    // ⑦ 真读进 prompt 里
+    // ⑥ 书单要凑全：角色卡主书 + 附加书 + 聊天绑定 + 人设绑定 + 全局勾选
+    const asked = [];
+    const ctxBooks = {
+        ...baseCtx,
+        avatar: 'sululi.png',
+        chatMetadata: { world_info: '聊天那本' },
+        powerUserSettings: {
+            persona_description: '用户是个程序员',
+            persona_description_lorebook: '人设那本',
+            world_info: {
+                charLore: [{ name: 'sululi.png', extraBooks: ['附加那本'] }],
+                globalSelect: ['全局那本'],
+            },
+        },
+        loadWorldInfo: async (name) => { asked.push(name); return null; },
+    };
+    await collectWorldbook(normalizeConfig({}), ctxBooks);
+    ok('读了角色卡主书', asked.includes('斗罗宇宙'));
+    ok('读了角色卡附加书', asked.includes('附加那本'));
+    ok('读了聊天绑定书', asked.includes('聊天那本'));
+    ok('读了人设绑定书', asked.includes('人设那本'));
+    ok('读了全局勾选书', asked.includes('全局那本'));
+
+    // ⑦ 群聊成员卡绑的书也要读
+    const asked2 = [];
+    const ctxGroup = {
+        ...baseCtx,
+        groupId: 'g1',
+        groups: [{ id: 'g1', members: ['other.png'] }],
+        characters: [char, { name: '别人', avatar: 'other.png', data: { extensions: { world: '群成员那本' } } }],
+        loadWorldInfo: async (name) => { asked2.push(name); return null; },
+    };
+    await collectWorldbook(normalizeConfig({}), ctxGroup);
+    ok('读了群聊成员卡绑的书', asked2.includes('群成员那本'));
+
+    // ⑧ 与酒馆本轮激活结果取并集（只增不减）
+    const ctxUnion = {
+        ...baseCtx,
+        loadWorldInfo: mkBooks({
+            斗罗宇宙: { entries: { 1: { uid: 1, comment: '常驻', content: '我们自己的常驻条目', constant: true, key: [] } } },
+        }),
+        getWorldInfoPrompt: async () => ({
+            worldInfoBefore: '【酒馆给的】额外设定',
+            worldInfoAfter: '',
+            worldInfoDepth: [{ depth: 2, role: 0, entries: ['【深度】酒馆深度条目'] }],
+        }),
+    };
+    const wbUnion = await collectWorldbook(normalizeConfig({}), ctxUnion);
+    ok('并集里保留我们自己收的', wbUnion.text.includes('我们自己的常驻条目'));
+    ok('并集里补上酒馆给的', wbUnion.text.includes('酒馆给的'));
+    ok('并集里补上酒馆深度条目', wbUnion.text.includes('酒馆深度条目'));
+    ok('诊断里记了酒馆补几条', (wbUnion.diag || {}).tavern >= 2);
+
+    const wbNoDup = await collectWorldbook(normalizeConfig({}), {
+        ...baseCtx,
+        loadWorldInfo: mkBooks({
+            斗罗宇宙: { entries: { 1: { uid: 1, comment: '同一条', content: '一模一样的正文', constant: true, key: [] } } },
+        }),
+        getWorldInfoPrompt: async () => ({ worldInfoBefore: '一模一样的正文', worldInfoAfter: '', worldInfoDepth: [] }),
+    });
+    ok('我们收过的内容酒馆再给一遍不重复', wbNoDup.text.split('一模一样的正文').length === 2);
+
+    // ⑨ 没有 loadWorldInfo 的老酒馆：不能崩，只报一句
+    const wbNoApi = await collectWorldbook(normalizeConfig({}), { ...baseCtx, loadWorldInfo: undefined });
+    ok('没有 loadWorldInfo 时不抛异常', wbNoApi.text === '' && !!wbNoApi.error);
+
+    // ⑩ 一本都没命中时给出「翻过哪几本」的线索
+    const wbNone = await collectWorldbook(normalizeConfig({}), {
+        ...baseCtx,
+        loadWorldInfo: mkBooks({ 斗罗宇宙: { entries: { 1: { uid: 1, content: '刮不到', key: ['绝不出现的词'] } } } }),
+    });
+    ok('一本都没命中时报出翻过哪几本', wbNone.text === '' && wbNone.error.includes('斗罗宇宙'));
+
+    // ⑪ 单本读失败不影响其它本
+    const wbPartial = await collectWorldbook(normalizeConfig({}), {
+        ...baseCtx,
+        loadWorldInfo: async (name) => {
+            if (name === '斗罗宇宙') throw new Error('这本坏了');
+            return null;
+        },
+        getWorldInfoPrompt: async () => ({ worldInfoBefore: '别的书给的', worldInfoAfter: '', worldInfoDepth: [] }),
+    });
+    ok('单本读失败不影响其它来源', wbPartial.text.includes('别的书给的'));
+
+    // ⑫ 大小写与正则 key
+    const ctxCase = {
+        ...baseCtx,
+        chat: [{ is_user: true, name: '我', mes: 'AURA 徽章' }],
+        loadWorldInfo: mkBooks({
+            斗罗宇宙: {
+                entries: {
+                    1: { uid: 1, comment: '小写', content: '大小写不敏感命中', key: ['aura'] },
+                    2: { uid: 2, comment: '正则', content: '正则命中', key: ['/徽.{1}/'] },
+                },
+            },
+        }),
+    };
+    const wbCase = await collectWorldbook(normalizeConfig({}), ctxCase);
+    ok('默认大小写不敏感', wbCase.text.includes('大小写不敏感命中'));
+    ok('支持 /正则/ 写法', wbCase.text.includes('正则命中'));
+
+    // ⑬ 概率 0 的条目直接跳过（useProbability 为真时按概率）
+    const wbProb = await collectWorldbook(normalizeConfig({}), {
+        ...baseCtx,
+        loadWorldInfo: mkBooks({
+            斗罗宇宙: { entries: { 1: { uid: 1, comment: '不可能', content: '概率零的条目', constant: true, probability: 0 } } },
+        }),
+    });
+    ok('概率 0 的条目不收', !wbProb.text.includes('概率零的条目'));
+
+    // ⑭ 真读进 prompt 里
     const ctxReal = {
-        ...ctx,
-        getWorldInfoPrompt: async () => ({ worldInfoBefore: '【设定】苏露璃住三层次卧。', worldInfoAfter: '', worldInfoDepth: [] }),
+        ...baseCtx,
+        loadWorldInfo: mkBooks({
+            斗罗宇宙: { entries: { 1: { uid: 1, comment: '住处', content: '【设定】苏露璃住三层次卧。', constant: true, key: [] } } },
+        }),
     };
     const wbReal = await collectWorldbook(normalizeConfig({}), ctxReal);
-    const built = buildAdvancePrompt(normalizeConfig({}), data, ctx, { slots: 1, worldbook: wbReal.text });
+    const data0 = { modules: [], npcs: [], inject: {}, turn: 2 };
+    const built = buildAdvancePrompt(normalizeConfig({}), data0, baseCtx, { slots: 1, worldbook: wbReal.text });
     ok('世界书内容进到了推进提示里', built.prompt.includes('三层次卧'));
     ok('带【世界书设定】小标题', built.prompt.includes('【世界书设定'));
     ok('说明了这是既定设定不是猜测', built.prompt.includes('既定设定'));

@@ -11,6 +11,9 @@
         pwWorld: null,
     };
 
+    // 记下「读过哪几本世界书」，用来断言 v0.5.1 真的走了自己遍历那条路
+    const loadedBooks = [];
+
     const chat = [
         { is_user: true, name: '你', mes: '早上好。' },
         { is_user: false, name: '角色', mes: '早上好。今天要去镇上吗？' },
@@ -67,7 +70,26 @@
                 async renderExtensionTemplateAsync() {
                     return '';
                 },
-                async generateRaw() {
+                /* v0.5.1：世界书改成自己按书名取条目，假酒馆得给一个能返回条目的 loadWorldInfo。
+                   故意给两条：一条常驻（constant，界面上是蓝灯，不需要关键词），
+                   一条要靠关键词「史莱克」才命中。 */
+                async loadWorldInfo(name) {
+                    loadedBooks.push(name);
+                    if (name !== '斗罗宇宙') return null;
+                    return {
+                        entries: {
+                            1: { uid: 1, comment: '世界背景', content: '斗罗历2888年，魂师等级森严。', constant: true, key: [] },
+                            2: { uid: 2, comment: '史莱克', content: '史莱克学院只收怪物。', constant: false, key: ['史莱克'] },
+                        },
+                    };
+                },
+                powerUserSettings: {
+                    persona_description: '你是一个普通人。',
+                    world_info: { globalSelect: ['斗罗宇宙'] },
+                },
+                async generateRaw(payload) {
+                    // 记下最后一次发给模型的载荷，用来断言世界书真的进了 system/prompt
+                    window.__harness.lastGenRaw = payload;
                     // __slowGenerate = 毫秒数：用来让「推进中」的状态持续够久，方便断言提示条
                     if (window.__slowGenerate) {
                         await new Promise(r => setTimeout(r, window.__slowGenerate));
@@ -104,7 +126,7 @@
     status.textContent = 'harness: 正在启动…';
     document.body.appendChild(status);
 
-    window.__harness = { listeners, extensionPrompt, chatMetadata, status };
+    window.__harness = { listeners, extensionPrompt, chatMetadata, status, loadedBooks };
 
     const errors = [];
     window.addEventListener('error', e => errors.push(String(e.message)));
@@ -545,6 +567,44 @@
                 verdict.push(turnsInput && String(turnsInput.value) === '10'
                     ? '读最近几轮默认 10=过'
                     : `读最近几轮默认 10=败(值=${turnsInput?.value})`);
+
+                /* ---- v0.5.1：世界书改成自己按书名取条目，不再只靠酒馆扫描 2 条 ----
+                   验证链条：点一次「推进」→ 走 collectWorldbook → 真去 loadWorldInfo('斗罗宇宙')
+                   → 常驻条目（constant，界面蓝灯）无条件收、关键词「史莱克」命中收
+                   → 两段都进了发给模型的 prompt（注意：世界书走的是推进请求，不是正文注入）。 */
+                let wbNote = 'ok';
+                try {
+                    const booksBefore = (window.__harness.loadedBooks || []).length;
+                    document.querySelector('.pw-rail-btn[data-tab="ov"]')?.click();
+                    await new Promise(r => setTimeout(r, 120));
+                    const runBtn = document.querySelector('[data-act="run"]');
+                    if (!runBtn) wbNote = '找不到推进按钮';
+                    else {
+                        runBtn.click();
+                        for (let i = 0; i < 50; i++) {
+                            await new Promise(r => setTimeout(r, 100));
+                            if ((window.__harness.loadedBooks || []).length > booksBefore) break;
+                        }
+                        const loaded = window.__harness.loadedBooks || [];
+                        if (!loaded.includes('斗罗宇宙')) wbNote = `没去读世界书（读到的是 ${JSON.stringify(loaded)}）`;
+                        else {
+                            const raw = window.__harness.lastGenRaw || {};
+                            const sent = `${raw.systemPrompt || ''}\n${raw.prompt || ''}`;
+                            const hasConst = sent.includes('魂师等级森严');
+                            const hasKey = sent.includes('只收怪物');
+                            if (hasConst && hasKey) wbNote = 'ok';
+                            else if (!hasConst && !hasKey) wbNote = `两段都没进 prompt（长度 ${sent.length}）`;
+                            else wbNote = `常驻=${hasConst} 关键词=${hasKey}`;
+                        }
+                    }
+                } catch (e) { wbNote = String(e?.message || e); }
+                verdict.push(wbNote === 'ok'
+                    ? '世界书自己遍历条目（常驻+关键词）并注入=过'
+                    : `世界书自己遍历条目（常驻+关键词）并注入=败(${wbNote})`);
+
+                // 回到设置页，后面的开关断言都在这一页
+                document.querySelector('.pw-rail-btn[data-tab="cfg"]')?.click();
+                await new Promise(r => setTimeout(r, 150));
 
                 /* ---- v0.5.0：破限开关 + 结构化输出开关 ---- */
                 const breachChk = document.querySelector('input[data-act="breach"]');

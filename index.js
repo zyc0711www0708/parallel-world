@@ -134,9 +134,12 @@ async function runGeneration({ slots, singleId = null, label = '推进世界' } 
         try {
             const wb = await collectWorldbook(state.cfg, ctx);
             wbText = wb.text || '';
-            if (wb.error) log('世界书：', wb.error);
-            else if (wb.count) {
-                log(`世界书：命中 ${wb.count} 段，共 ${wbText.length} 字`);
+            if (wb.error) {
+                log('世界书：', wb.error);
+            } else if (wb.count) {
+                const d = wb.diag || {};
+                const detail = `翻 ${(d.books || []).length} 本、扫描 ${d.scanChars || 0} 字｜常驻 ${d.constant || 0} 条、关键词命中 ${d.matched || 0} 条、酒馆补 ${d.tavern || 0} 条`;
+                log(`世界书：用上 ${wb.count} 段，共 ${wbText.length} 字（${detail}）`);
             }
         } catch (e) {
             log('读世界书出错（已忽略）', e);
