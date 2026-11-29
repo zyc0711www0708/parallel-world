@@ -568,6 +568,45 @@
                     ? '读最近几轮默认 10=过'
                     : `读最近几轮默认 10=败(值=${turnsInput?.value})`);
 
+                /* ---- v0.5.5：流式输出（默认开）与「查看本轮看到了什么」（默认关）----
+                   用户的组合要求是「流式默认开、结构化输出默认关、查看默认关」。
+                   查看关着的时候，总览页不该出现那个按钮，而且要在按钮原来的位置
+                   告诉人去设置里打开 —— 否则功能等于藏起来了。 */
+                const streamChk = document.querySelector('input[data-act="stream"]');
+                const peekChk = document.querySelector('input[data-act="input-peek"]');
+                const schemaChk = document.querySelector('input[data-act="json-schema"]');
+                verdict.push(streamChk && streamChk.checked === true
+                    && peekChk && peekChk.checked === false
+                    && schemaChk && schemaChk.checked === false
+                    ? '流式默认开、结构化输出默认关、查看默认关=过'
+                    : `默认值=败(流式=${streamChk?.checked} 结构化=${schemaChk?.checked} 查看=${peekChk?.checked})`);
+
+                // 关着时总览页不该有按钮，但要有指路的话
+                let peekOffNote = 'ok';
+                try {
+                    document.querySelector('.pw-rail-btn[data-tab="ov"]')?.click();
+                    await new Promise(r => setTimeout(r, 120));
+                    if (document.querySelector('[data-act="show-input"]')) peekOffNote = '默认关着却出现了按钮';
+                    else if (!/设置里打开/.test(document.body.innerText || '')) peekOffNote = '没有提示去哪打开';
+                    document.querySelector('.pw-rail-btn[data-tab="cfg"]')?.click();
+                    await new Promise(r => setTimeout(r, 120));
+                } catch (e) { peekOffNote = String(e?.message || e); }
+                verdict.push(peekOffNote === 'ok'
+                    ? '查看关着时按钮不出现、并提示去哪开=过'
+                    : `查看关着时的表现=败(${peekOffNote})`);
+
+                // 打开它，后面那次推进才会留快照（关着时连存都不存）
+                let peekOnNote = 'ok';
+                try {
+                    document.querySelector('input[data-act="input-peek"]')?.click();
+                    await new Promise(r => setTimeout(r, 150));
+                    const after = document.querySelector('input[data-act="input-peek"]');
+                    if (!after || after.checked !== true) peekOnNote = '点了没打开';
+                } catch (e) { peekOnNote = String(e?.message || e); }
+                verdict.push(peekOnNote === 'ok'
+                    ? '打开「查看本轮看到了什么」能生效=过'
+                    : `打开「查看本轮看到了什么」=败(${peekOnNote})`);
+
                 /* ---- v0.5.1：世界书改成自己按书名取条目，不再只靠酒馆扫描 2 条 ----
                    验证链条：点一次「推进」→ 走 collectWorldbook → 真去 loadWorldInfo('斗罗宇宙')
                    → 常驻条目（constant，界面蓝灯）无条件收、关键词「史莱克」命中收
@@ -606,13 +645,16 @@
                 document.querySelector('.pw-rail-btn[data-tab="cfg"]')?.click();
                 await new Promise(r => setTimeout(r, 150));
 
-                /* ---- v0.5.0：破限开关 + 结构化输出开关 ---- */
+                /* ---- v0.5.0：破限开关 + 结构化输出开关 ----
+                   v0.5.5 起结构化输出默认关（用户的中转不认 response_format），
+                   破限仍默认开。这里就按新默认断言。 */
                 const breachChk = document.querySelector('input[data-act="breach"]');
                 const breachWords = document.querySelector('[data-set="cfg:breachWords"]');
-                const schemaChk = document.querySelector('input[data-act="json-schema"]');
-                verdict.push(breachChk && breachChk.checked && breachWords && schemaChk && schemaChk.checked
-                    ? '破限与结构化输出开关都在且默认开=过'
-                    : `破限与结构化输出开关都在且默认开=败(破限=${!!breachChk}/${breachChk?.checked} 词表=${!!breachWords} 结构化=${!!schemaChk}/${schemaChk?.checked})`);
+                const schemaChkCfg = document.querySelector('input[data-act="json-schema"]');
+                verdict.push(breachChk && breachChk.checked && breachWords
+                    && schemaChkCfg && schemaChkCfg.checked === false
+                    ? '破限默认开、结构化输出默认关=过'
+                    : `破限默认开、结构化输出默认关=败(破限=${!!breachChk}/${breachChk?.checked} 词表=${!!breachWords} 结构化=${!!schemaChkCfg}/${schemaChkCfg?.checked})`);
                 let breachNote = 'ok';
                 if (breachChk) {
                     breachChk.click();

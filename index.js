@@ -168,18 +168,29 @@ async function runGeneration({ slots, singleId = null, label = '推进世界' } 
 
         /* 记一份「本轮到底发了什么」。
          * 纯旁路：不改 prompt、不传进请求、不参与任何判断，只在面板里给人看。
-         * 所以在拼完 prompt、真正发出去之前拷一份就行。 */
-        state.lastInput = {
-            at: new Date().toISOString(),
-            label,
-            singleId: singleId || '',
-            systemPrompt,
-            prompt,
-            worldbook: wbText,
-            worldbookDiag: wbDiag,
-            chatTurns: state.cfg.chatHistoryTurns,
-            chatTotal: ctx.chat.length,
-        };
+         *
+         * 只在设置里打开「查看本轮看到了什么」时才记（默认关）。
+         * 关着的时候连对象都不建 —— 不是建了不显示。这么写有两个原因：
+         *   ① 这两个字符串（prompt 可能十几万字）只要被引用就一直占着内存，
+         *      下一轮之前不会释放；
+         *   ② 用户的原话是「打开就生效，关闭就失效」，那关掉时就该连痕迹都不留。
+         * 计算（切段、算百分比、算世界书占比）不在这里做，全放在 lib/ui.js
+         * 打开那一页的时候算 —— 不打开就一分钱不花。 */
+        if (state.cfg.inputPeek === true) {
+            state.lastInput = {
+                at: new Date().toISOString(),
+                label,
+                singleId: singleId || '',
+                systemPrompt,
+                prompt,
+                worldbook: wbText,
+                worldbookDiag: wbDiag,
+                chatTurns: state.cfg.chatHistoryTurns,
+                chatTotal: ctx.chat.length,
+            };
+        } else if (state.lastInput) {
+            state.lastInput = null;
+        }
 
         let text = '';
         let value = null;
@@ -475,6 +486,9 @@ function initOnce() {
             /* 只读：把上一次真正发出去的提示词原样交出去。
              * 不重新拼、不读世界书、不碰网络 —— 这样"查看"永远不会改变任何行为。 */
             lastInput: () => state.lastInput,
+            /* 把已经存下的那份扔掉。设置里关掉「查看本轮看到了什么」时调用，
+             * 保证"关闭就失效"：关了之后既不再记录，也看不到旧的那一份。 */
+            dropInputPeek: () => { state.lastInput = null; },
             applyInjectNow: () => applyInject(state.cfg, state.data),
             stopTimers: () => clearTimers(),
             isDataEmpty: () => isDataEmpty(state.data),

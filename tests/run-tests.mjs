@@ -1168,9 +1168,10 @@ group('自定义接口返回处理（v0.5.3）');
     }
 
     // ③ 带 schema 时对方直接掐断连接（Failed to fetch）→ 脱掉 schema 自动重试一次
+    //    注意 stream:false —— v0.5.5 起流式与结构化输出互斥，流式开着时根本不会带 schema
     {
         const calls = stubFetch(okBody('{"modules":[],"npcs":[]}'), { throwOnSchema: true });
-        const cfg = normalizeConfig({ apiType: 'custom', jsonSchema: true, breach: false });
+        const cfg = normalizeConfig({ apiType: 'custom', jsonSchema: true, stream: false, breach: false });
         cfg.customApi = { ...cfg.customApi, baseUrl: 'http://x/v1', model: 'm' };
         const r = await generateWorld(cfg, { systemPrompt: 'S', prompt: 'P' });
         ok('连接被掐断时自动脱掉 schema 重试', r.schemaFallback === true);
@@ -1216,11 +1217,175 @@ group('自定义接口返回处理（v0.5.3）');
             if (body?.response_format) throw new TypeError(msg);
             return orig(url, init);
         };
-        const cfg = normalizeConfig({ apiType: 'custom', jsonSchema: true, breach: false });
+        // stream:false —— 流式开着时不会带 schema，那个组合下这段重试逻辑不会被触发
+        const cfg = normalizeConfig({ apiType: 'custom', jsonSchema: true, stream: false, breach: false });
         cfg.customApi = { ...cfg.customApi, baseUrl: 'http://x/v1', model: 'm' };
         const r = await generateWorld(cfg, { systemPrompt: 'S', prompt: 'P' });
         ok(`「${msg}」也会触发脱掉 schema 重试`, r.schemaFallback === true && n === 2);
         delete globalThis.fetch;
+    }
+
+    delete globalThis.fetch;
+}
+
+/* ------------------------------------------------- 流式输出（v0.5.5） */
+group('流式输出（v0.5.5）');
+{
+    const { generateWorld } = await import('../lib/generate.js');
+
+    /* 造一个 SSE 响应。这里不依赖 Node 的 ReadableStream 实现细节 ——
+     * 我们自己实现一个最小的 getReader()，因为 viaCustomApi 只用到
+     * res.body.getReader().read() 与 res.headers.get()。 */
+    const sseResponse = (chunks, { ctype = 'text/event-stream', cutAfter = -1 } = {}) => {
+        let i = 0;
+        return {
+            ok: true,
+            status: 200,
+            headers: { get: name => (String(name).toLowerCase() === 'content-type' ? ctype : null) },
+            body: {
+                getReader() {
+                    return {
+                        read: async () => {
+                            if (cutAfter >= 0 && i >= cutAfter) {
+                                const err = new TypeError('terminated');
+                                throw err;
+                            }
+                            if (i >= chunks.length) return { done: true, value: undefined };
+                            const value = new TextEncoder().encode(chunks[i++]);
+                            return { done: false, value };
+                        },
+                        releaseLock() { },
+                    };
+                },
+            },
+            text: async () => chunks.join(''),
+        };
+    };
+
+    const delta = obj => `data: ${JSON.stringify(obj)}\n\n`;
+    const piece = text => delta({ choices: [{ delta: { content: text } }] });
+    const rpiece = text => delta({ choices: [{ delta: { reasoning_content: text } }] });
+    const DONE = 'data: [DONE]\n\n';
+
+    const withFetch = (fn) => { globalThis.fetch = fn; globalThis.SillyTavern = { getContext: () => ({}) }; };
+    const customCfg = (extra = {}) => {
+        const cfg = normalizeConfig({ apiType: 'custom', jsonSchema: false, breach: false, ...extra });
+        cfg.customApi = { ...cfg.customApi, baseUrl: 'http://x/v1', model: 'm' };
+        return cfg;
+    };
+
+    // ① 正常流：多段拼起来，[DONE] 收尾
+    {
+        const calls = [];
+        withFetch(async (url, init) => {
+            calls.push(JSON.parse(init.body));
+            return sseResponse([
+                delta({ choices: [{ delta: { content: '{"modules":' } }] }),
+                piece('[],"npcs":[]}'),
+                DONE,
+            ]);
+        });
+        const r = await generateWorld(customCfg(), { systemPrompt: 'S', prompt: 'P' });
+        ok('流式：多段 delta 能拼成完整正文', r.text === '{"modules":[],"npcs":[]}');
+        ok('流式：拼出来的能正常解析', extractJson(r.text).ok === true);
+        ok('流式：请求体里 stream 是 true', calls[0].stream === true);
+    }
+
+    // ② 一次 recv 里塞好几个事件（真实网络常态），且事件被切成两半
+    {
+        const chunk = piece('A') + piece('B');
+        const half = Math.floor(chunk.length / 2);
+        withFetch(async () => sseResponse([chunk.slice(0, half), chunk.slice(half), piece('C') + DONE]));
+        const r = await generateWorld(customCfg(), { systemPrompt: 'S', prompt: 'P' });
+        ok('流式：一次收到多个事件也能全拆出来', r.text === 'ABC');
+        ok('流式：事件被切成两半也不丢字', r.text.includes('C'));
+    }
+
+    // ③ 只有 reasoning_content：要报"思考吃光预算"，不能当成空回
+    {
+        withFetch(async () => sseResponse([rpiece('想了很久'), rpiece('还是没写'), DONE]));
+        let err = '';
+        try { await generateWorld(customCfg(), { systemPrompt: 'S', prompt: 'P' }); } catch (e) { err = String(e.message); }
+        ok('流式：只有思考时点明是思考吃掉了预算', err.includes('思考'));
+        ok('流式：这种报错指出调大最大 token', err.includes('最大 token'));
+    }
+
+    // ④ 上游无视 stream:true，回了整段 JSON（Content-Type 不是 event-stream）
+    {
+        withFetch(async () => sseResponse(
+            [JSON.stringify({ choices: [{ message: { content: '{"modules":[],"npcs":[]}' }, finish_reason: 'stop' }] })],
+            { ctype: 'application/json' }
+        ));
+        const r = await generateWorld(customCfg(), { systemPrompt: 'S', prompt: 'P' });
+        ok('流式：上游回了整段 JSON 也能读出来', r.text.includes('"modules"'));
+        ok('流式：这种情况照样能解析', extractJson(r.text).ok === true);
+    }
+
+    // ⑤ 半路断流但已经收到一部分内容 → 不判死，把内容交回去
+    //    现实里 JSON 经常在断点前就写完了，那种情况还能救回一轮。
+    {
+        withFetch(async () => sseResponse(
+            [piece('{"modules":[],'), piece('"npcs":[]}')],
+            { cutAfter: 2 }
+        ));
+        const r = await generateWorld(customCfg(), { systemPrompt: 'S', prompt: 'P' });
+        ok('流式：半路断了但内容完整时能救回来', extractJson(r.text).ok === true);
+        ok('流式：这种情况会标 partial', r.partial === true);
+        ok('流式：救回来的内容不是空的', r.text.length > 0);
+    }
+
+    // ⑥ 半路断流且一个字都没收到 → 报清是流式的问题，并给出排查方向
+    {
+        withFetch(async () => sseResponse([], { cutAfter: 0 }));
+        let err = '';
+        try { await generateWorld(customCfg(), { systemPrompt: 'S', prompt: 'P' }); } catch (e) { err = String(e.message); }
+        ok('流式：一个字都没收到时说清是连接断了', err.includes('流式连接'));
+        ok('流式：这种报错提示关掉流式再试', err.includes('流式输出'));
+    }
+
+    // ⑦ 流式开着时不许带 response_format（两者互斥，一起发更容易被掐断）
+    {
+        const calls = [];
+        withFetch(async (url, init) => {
+            calls.push(JSON.parse(init.body));
+            return sseResponse([piece('{"modules":[],"npcs":[]}'), DONE]);
+        });
+        await generateWorld(customCfg({ jsonSchema: true, stream: true }), { systemPrompt: 'S', prompt: 'P' });
+        ok('流式：jsonSchema 开着时也不带 response_format', calls[0].response_format === undefined);
+        ok('流式：流式开着时 stream 是 true', calls[0].stream === true);
+    }
+
+    // ⑧ 关掉流式 → 回到一次收整段的老行为
+    {
+        const calls = [];
+        withFetch(async (url, init) => {
+            calls.push(JSON.parse(init.body));
+            return {
+                ok: true, status: 200,
+                headers: { get: () => 'application/json' },
+                text: async () => JSON.stringify({ choices: [{ message: { content: '{"modules":[],"npcs":[]}' } }] }),
+            };
+        });
+        const r = await generateWorld(customCfg({ stream: false }), { systemPrompt: 'S', prompt: 'P' });
+        ok('关掉流式：请求体里 stream 是 false', calls[0].stream === false);
+        ok('关掉流式：照样能读出正文', r.text.includes('"modules"'));
+    }
+
+    // ⑨ 默认值：新配置流式开、结构化输出关、快照关
+    {
+        const d = normalizeConfig({});
+        ok('默认流式是开的', d.stream === true);
+        ok('默认结构化输出是关的', d.jsonSchema === false);
+        ok('默认不记录本轮输入', d.inputPeek === false);
+    }
+
+    // ⑩ 老配置升级：v5 里存着 jsonSchema:true（多数只是当年的默认值）→ 升到 v6 时按新默认关掉
+    {
+        const old = normalizeConfig({ cfgVersion: 5, jsonSchema: true, breach: true });
+        ok('老配置的 jsonSchema=true 升级后变成关', old.jsonSchema === false);
+        ok('老配置升级后 cfgVersion 变成 6', old.cfgVersion === 6);
+        const newer = normalizeConfig({ cfgVersion: 6, jsonSchema: true });
+        ok('已经是 v6 的配置里用户自己打开的就保留', newer.jsonSchema === true);
     }
 
     delete globalThis.fetch;
