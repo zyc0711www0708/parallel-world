@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>CORS 复现台 · 平行世界自定义接口</title>
+<style>
+  body { font: 14px/1.6 system-ui, sans-serif; padding: 16px; background: #0f1720; color: #dbe6f2; }
+  h1 { font-size: 16px; margin: 0 0 12px; }
+  input { width: 520px; padding: 6px 8px; font: inherit; background: #14202e; color: #dbe6f2; border: 1px solid #2a3b50; border-radius: 6px; }
+  button { padding: 6px 12px; font: inherit; margin-left: 6px; border-radius: 6px; border: 1px solid #2a3b50; background: #1b2b3d; color: #dbe6f2; cursor: pointer; }
+  pre { white-space: pre-wrap; word-break: break-all; background: #0a1018; border: 1px solid #22303f; border-radius: 8px; padding: 10px; min-height: 60px; }
+  .ok { color: #6ee7a8; } .bad { color: #ff8f8f; } .dim { color: #7d8fa3; }
+</style>
+</head>
+<body>
+<h1>CORS 复现台 —— 模拟酒馆扩展对自定义接口发 POST</h1>
+<p class="dim">页面来源：<span id="origin"></span>　目标 Base URL：<input id="base" value="https://api.07111511.xyz/v1"></p>
+<p>
+  模型名 <input id="model" value="gemini-3.8-flash" style="width:200px">
+  <button id="get">① GET /models</button>
+  <button id="post">② POST /chat/completions（不带 response_format）</button>
+  <button id="post2">③ POST /chat/completions（带 response_format）</button>
+</p>
+<p>
+  ④ 大请求体测试：「测」字个数 <input id="bigN" value="400000" style="width:110px">
+  <span class="dim">（40 万汉字 ≈ 1.2MB；填 3000000 ≈ 9MB）</span>
+  <button id="big">④ POST 大请求体</button>
+</p>
+<pre id="log"></pre>
+<script>
+const $ = id => document.getElementById(id);
+document.getElementById('origin').textContent = location.origin;
+const logEl = $('log');
+function log(s, cls = '') { logEl.innerHTML += `<span class="${cls}">${s}</span>\n`; }
+function clear() { logEl.innerHTML = ''; }
+
+function base() { return $('base').value.trim().replace(/\/+$/, ''); }
+
+async function doFetch(label, url, init) {
+  log(`[${label}] ${init.method || 'GET'} ${url}`, 'dim');
+  const t0 = performance.now();
+  try {
+    const res = await fetch(url, init);
+    const ms = Math.round(performance.now() - t0);
+    const text = await res.text();
+    log(`[${label}] HTTP ${res.status} ${res.statusText} ${ms}ms`, res.ok ? 'ok' : 'bad');
+    log(`[${label}] body: ${text.slice(0, 300)}`, 'dim');
+    return { ok: res.ok, status: res.status, text };
+  } catch (e) {
+    const ms = Math.round(performance.now() - t0);
+    log(`[${label}] ✕ fetch 抛错（${ms}ms）：${e.name}: ${e.message}`, 'bad');
+    return { ok: false, error: e };
+  }
+}
+
+$('get').onclick = async () => {
+  clear();
+  const b = base();
+  await doFetch('GET', /\/models$/i.test(b) ? b : `${b}/models`, { method: 'GET' });
+};
+
+function postInit(extra) {
+  return {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: $('model').value.trim(),
+      messages: [{ role: 'user', content: '只回复两个字：通了' }],
+      max_tokens: 300,
+      stream: false,
+      ...extra,
+    }),
+  };
+}
+
+$('post').onclick = async () => {
+  clear();
+  await doFetch('POST', `${base()}/chat/completions`, postInit({}));
+};
+
+$('post2').onclick = async () => {
+  clear();
+  const schema = { type: 'object', properties: { modules: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, title: { type: 'string' } }, required: ['id', 'title'], additionalProperties: false } } }, required: ['modules'], additionalProperties: false };
+  await doFetch('POST+RF', `${base()}/chat/completions`, postInit({
+    response_format: { type: 'json_schema', json_schema: { name: 'parallel_world', strict: false, schema } },
+  }));
+};
+
+// ④ 大请求体：用来看「请求太大被掐断」到底是报 Failed to fetch 还是能拿到 413。
+// 旧 relay 超限时直接断 socket，浏览器只会说 Failed to fetch；
+// 修好后应该稳定拿到 413 并带 Access-Control-Allow-Origin。
+$('big').onclick = async () => {
+  clear();
+  const n = Math.max(1, Math.min(20000000, Number($('bigN').value) || 400000));
+  const content = '测'.repeat(n);
+  const bodyObj = {
+    model: $('model').value.trim(),
+    messages: [
+      { role: 'system', content: '测试' },
+      { role: 'user', content },
+    ],
+    max_tokens: 30,
+    stream: false,
+  };
+  const bodyStr = JSON.stringify(bodyObj);
+  log(`[BIG] 「测」${n} 个，请求体约 ${Math.round(bodyStr.length / 1024)} KB`, 'dim');
+  await doFetch('BIG', `${base()}/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: bodyStr,
+  });
+};
+
+log('就绪。点按钮依次测。', 'dim');
+</script>
+</body>
+</html>
