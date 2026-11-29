@@ -73,7 +73,7 @@
                         await new Promise(r => setTimeout(r, window.__slowGenerate));
                     }
                     // 时间用角色卡里的历法写全（斗罗历2888年…），不是"入夜"这种笼统词
-                    return '{"generation_thought":"harness","world_clock":"斗罗历2888年12月5日下午2点20分","global_state":{"title":"哈内斯镇","detail":"测试用"},"modules":[{"id":"new-1","type":"event","title":"集市开张","detail":"镇中央搭起了棚子。","occurred_at":"斗罗历2888年12月5日下午2点15分","current_location":"东市集三层茶楼","impact_level":"mid","remaining_turns":3}],"npcs":[{"name":"铁匠","location":"铁匠铺","current_thought":"今天该打把刀"}],"npc_relations":[],"inject_summary":{"global_summary":"镇上很热闹","module_summaries":[]}}';
+                    return '{"generation_thought":"harness","world_clock":"斗罗历2888年12月5日下午2点20分","global_state":{"title":"哈内斯镇","detail":"测试用"},"modules":[{"id":"new-1","type":"event","title":"集市开张","detail":"镇中央搭起了棚子。","occurred_at":"斗罗历2888年12月5日下午2点15分","current_location":"东市集三层茶楼","impact_level":"mid","remaining_turns":3}],"npcs":[{"name":"铁匠","location":"铁匠铺","current_thought":"今天该打把刀","short_term_goal":"打完这批订单","long_term_goal":"攒钱盘下隔壁铺面","attitude":"熟客","attitude_level":66,"emotion":"专注","emotion_level":40}],"npc_relations":[],"inject_summary":{"global_summary":"镇上很热闹","module_summaries":[]}}';
                 },
                 async generateQuietPrompt() {
                     return '{}';
@@ -572,6 +572,22 @@
                 verdict.push(detailNote === 'ok'
                     ? '事件详情页能进能出=过'
                     : `事件详情页能进能出=败(${detailNote})`);
+
+                /* ---- v0.4.8：注入预览里不该再有态度数值 / 防 OOC / 世界时间 ---- */
+                document.querySelector('.pw-rail-btn[data-tab="ov"]')?.click();
+                await new Promise(r => setTimeout(r, 120));
+                document.querySelector('[data-act="preview"]')?.click();
+                await new Promise(r => setTimeout(r, 200));
+                const previewText = document.body.innerText || '';
+                const leaked = ['【角色态度锚点', '对用户角色态度：', '此刻情绪：', '【后台世界时间】', '/100）']
+                    .filter(s => previewText.includes(s));
+                verdict.push(leaked.length === 0
+                    ? '注入预览里没有态度数值/防OOC/世界时间=过'
+                    : `注入预览里没有态度数值/防OOC/世界时间=败(残留=${leaked.join(',')})`);
+                const kept = ['心里在想', '近期打算', '长远打算'].filter(s => previewText.includes(s));
+                verdict.push(kept.length === 3
+                    ? '注入预览里保留想法与目标=过'
+                    : `注入预览里保留想法与目标=败(有=${kept.join(',')})`);
 
                 lines.unshift(`harness: ${verdict.join(' ')}｜${ok.join(' + ')}`);
                 lines.push(`错误：${errors.length ? errors.join(' | ') : '无'}`);

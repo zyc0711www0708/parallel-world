@@ -18,6 +18,12 @@
         它只证明「界面的 DOM 能挂起来、没抛错、按钮和页签都在」，不证明真实酒馆里的事件与持久化。
         左下角绿字是结果。
     </p>
-    <script type="module" src="./harness.js"></script>
+    <script type="module">
+        /* 带上时间戳，免得改完 harness.js 浏览器还在跑旧缓存（调试时踩过）。 */
+        const s = document.createElement('script');
+        s.type = 'module';
+        s.src = `./harness.js?v=${Date.now()}`;
+        document.body.appendChild(s);
+    </script>
 </body>
 </html>

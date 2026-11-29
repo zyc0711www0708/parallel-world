@@ -198,7 +198,7 @@ group('注入层 inject.js');
         modules: [
             { id: 'l1', title: '井边闲话', type: 'daily', impactLevel: 'low', remainingTurns: 2, lifecycleState: 'ready', currentState: '有人在说粮价', detail: '' },
             { id: 'l2', title: '孩子打架', type: 'daily', impactLevel: 'none', remainingTurns: 2, lifecycleState: 'ready', currentState: '两个小孩吵架', detail: '' },
-            { id: 'm1', title: '粮价翻倍', type: 'event', impactLevel: 'mid', remainingTurns: 3, lifecycleState: 'ready', currentState: '粮价涨了', progressEnabled: true, progress: 40, progressNote: '继续涨', detail: '' },
+            { id: 'm1', title: '粮价翻倍', type: 'event', impactLevel: 'mid', remainingTurns: 3, lifecycleState: 'ready', currentState: '粮价涨了', occurredAt: '第三日 傍晚', progressEnabled: true, progress: 40, progressNote: '继续涨', detail: '' },
             { id: 'm2', title: '商队改道', type: 'event', impactLevel: 'mid', remainingTurns: 2, lifecycleState: 'ready', currentState: '绕北线走', detail: '' },
             { id: 'h1', title: '北门夜袭', type: 'danger', impactLevel: 'critical', remainingTurns: 4, lifecycleState: 'ready', currentState: '有人在集结', nextTendency: '今夜就动', detail: '' },
         ],
@@ -211,11 +211,23 @@ group('注入层 inject.js');
 
     const text = buildInjectText(cfg, data);
     ok('外层有 <parallel_world> 包裹', text.startsWith('<parallel_world>') && text.trimEnd().endsWith('</parallel_world>'));
-    ok('含防全知规则', text.includes('【防全知规则】'));
-    ok('含防用户中心化提醒', text.includes('【🌌 防用户中心化提醒】'));
-    ok('含世界时间', text.includes('【后台世界时间】入夜'));
+    ok('含防全知段', text.includes('【防全知】'));
+    ok('含防用户中心段', text.includes('【防用户中心】'));
+    ok('不再注入世界时间（v0.4.8）', !text.includes('【后台世界时间】'));
+    ok('事件自己的时间仍然注入', text.includes('时间：'));
     ok('含整体摘要', text.includes('粮道被断'));
-    ok('含 NPC 档案段', text.includes('【NPC 角色档案摘要｜主线互动时必须参考】'));
+    ok('含后台角色档案段', text.includes('【后台角色档案｜主线互动时必须参考】'));
+    ok('保留想法', text.includes('心里在想：得囤粮'));
+    ok('保留短期目标', text.includes('近期打算：抢一批粮'));
+    ok('保留长期目标', text.includes('长远打算：做粮行东家'));
+    ok('保留在哪／在做什么', text.includes('在哪／在做什么：东市'));
+    ok('不再注入态度数值（v0.4.8）', !text.includes('对用户角色态度：'));
+    ok('不再注入情绪数值（v0.4.8）', !text.includes('此刻情绪：'));
+    ok('不再注入地位（v0.4.8）', !text.includes('管事｜'));
+    ok('不再注入承诺（v0.4.8）', !text.includes('答应向东家交货'));
+    ok('不再注入自主性（v0.4.8）', !text.includes('想自己干一票'));
+    ok('不再注入防 OOC 段（v0.4.8）', !text.includes('【角色态度锚点'));
+    ok('不再注入事件"下一步"（v0.4.8）', !text.includes('下一步：今夜就动'));
     ok('低影响用绿色标题', text.includes('🟢🟢🟢【低影响后台事件'));
     ok('高影响用红色标题', text.includes('🔴🔴🔴【高/最高影响后台事件'));
     ok('骰子事件单独一块', text.includes('🎲🎲🎲【本轮强制骰子事件'));
@@ -525,21 +537,48 @@ group('防 OOC（角色态度别跑偏）');
     ok('模型明确给出新态度时更新', npcData.npcs.find(n => n.name === '露璃').attitudeLevel === 30);
 }
 
-group('注入里的态度锚点');
+group('注入范围拆分（v0.4.8）');
 {
     const injData = {
         worldClock: '斗罗历2888年12月5日下午2点15分',
         modules: [],
-        npcs: [{ name: '露璃', attitude: '暗恋，嘴上嫌弃', attitudeLevel: 78, emotion: '烦躁', emotionLevel: 62, location: '出租屋客厅', currentThought: '他怎么还不出来' }],
+        npcs: [{
+            name: '露璃',
+            attitude: '暗恋，嘴上嫌弃',
+            attitudeLevel: 78,
+            emotion: '烦躁',
+            emotionLevel: 62,
+            location: '出租屋客厅',
+            currentThought: '他怎么还不出来',
+            shortTermGoal: '把他赶回房间',
+            longTermGoal: '考完资格证换整租',
+            health: '良好',
+            fatigue: '轻微',
+        }],
     };
     const t = buildInjectText(normalizeConfig({}), injData);
-    ok('注入里有【角色态度锚点】', t.includes('【角色态度锚点'));
-    ok('注入里带对用户角色态度', t.includes('对用户角色态度：暗恋，嘴上嫌弃'));
-    ok('注入里带态度数值', t.includes('78/100'));
-    ok('注入里带此刻情绪', t.includes('此刻情绪：烦躁'));
-    const tOff = buildInjectText(normalizeConfig({ oocGuard: false }), injData);
-    ok('关掉防 OOC 后注入里没有态度锚点', !tOff.includes('【角色态度锚点'));
-    ok('但态度数值仍然注入（那是事实）', tOff.includes('对用户角色态度：暗恋，嘴上嫌弃'));
+    ok('态度数值不进正文', !t.includes('78/100'));
+    ok('情绪数值不进正文', !t.includes('62/100'));
+    ok('态度词也不进正文', !t.includes('对用户角色态度'));
+    ok('防 OOC 整段不进正文', !t.includes('【角色态度锚点'));
+    ok('世界时间不进正文', !t.includes('【后台世界时间】'));
+    ok('想法要进正文', t.includes('心里在想：他怎么还不出来'));
+    ok('短期目标要进正文', t.includes('近期打算：把他赶回房间'));
+    ok('长期目标要进正文', t.includes('长远打算：考完资格证换整租'));
+    ok('位置要进正文', t.includes('出租屋客厅'));
+    ok('健康正常时不印', !t.includes('健康：良好'));
+    ok('疲劳轻微时不印', !t.includes('疲劳：轻微'));
+    ok('提醒不要急着让角色去办', t.includes('不要求正文这一轮就让他去办'));
+
+    const sickData = { modules: [], npcs: [{ name: '阿福', location: '药铺', health: '发烧中', fatigue: '严重不足', currentThought: '撑不住' }] };
+    const ts = buildInjectText(normalizeConfig({}), sickData);
+    ok('健康异常时要印出来', ts.includes('健康：发烧中'));
+    ok('疲劳异常时要印出来', ts.includes('疲劳：严重不足'));
+
+    const longText = '这是很长的想法正文，'.repeat(30);
+    const longData = { modules: [], npcs: [{ name: '甲', currentThought: longText }] };
+    const tl = buildInjectText(normalizeConfig({}), longData);
+    ok('想法不二次截断，原样注入', tl.includes(longText.trim()));
 }
 
 /* ------------------------------------------------ 角色一致性（v0.4.5） */
