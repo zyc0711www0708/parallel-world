@@ -159,6 +159,7 @@ async function runGeneration({ slots, singleId = null, label = '推进世界' } 
         }
 
         let text = '';
+        let value = null;
         let parseError = '';
         for (let attempt = 1; attempt <= 2; attempt++) {
             // 用户可能在这一次请求还没回来时就把总开关关了。
@@ -168,11 +169,31 @@ async function runGeneration({ slots, singleId = null, label = '推进世界' } 
                 throw new Error('总开关在推进过程中被关掉了，取消了自动重试。');
             }
             const res = await generateWorld(state.cfg, { systemPrompt, prompt });
-            state.lastRun = { at: new Date().toISOString(), elapsedMs: res.elapsedMs, via: res.via, attempt };
+            state.lastRun = {
+                at: new Date().toISOString(),
+                elapsedMs: res.elapsedMs,
+                via: res.via,
+                attempt,
+                structured: !!res.structured,
+                schemaFallback: !!res.schemaFallback,
+                guard: res.guard || null,
+            };
             text = res.text;
-            state.lastRaw = text.slice(0, 4000);
+            value = res.value || null;
+            state.lastRaw = String(text).slice(0, 4000);
+            if (res.guard && (res.guard.cleaned || res.guard.masked)) {
+                log(`破限：改写 ${res.guard.cleaned} 处措辞，打码 ${res.guard.masked} 个词`);
+            }
+            if (res.schemaFallback) log('结构化输出不被上游接受，已退回纯文本模式（本次仍然成功）');
+
+            // 结构化输出成功时，酒馆已经把 JSON 抽好了，不用再抠一遍文本。
+            if (value) {
+                parseError = '';
+                break;
+            }
             const parsed = extractJson(text);
             if (parsed.ok) {
+                value = parsed.value;
                 parseError = '';
                 break;
             }
@@ -182,8 +203,12 @@ async function runGeneration({ slots, singleId = null, label = '推进世界' } 
             }
         }
 
-        const parsed = extractJson(text);
-        const shaped = shapeResult(parsed.value);
+        if (!value) {
+            const again = extractJson(text);
+            if (!again.ok) throw new Error(`${again.error}。模型返回的开头是：${String(text).slice(0, 200)}`);
+            value = again.value;
+        }
+        const shaped = shapeResult(value);
         const applied = applyResult(state.data, shaped, state.cfg, { existingOnly: !!singleId });
 
         if (roll) {

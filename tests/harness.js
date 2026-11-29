@@ -546,6 +546,31 @@
                     ? '读最近几轮默认 10=过'
                     : `读最近几轮默认 10=败(值=${turnsInput?.value})`);
 
+                /* ---- v0.5.0：破限开关 + 结构化输出开关 ---- */
+                const breachChk = document.querySelector('input[data-act="breach"]');
+                const breachWords = document.querySelector('[data-set="cfg:breachWords"]');
+                const schemaChk = document.querySelector('input[data-act="json-schema"]');
+                verdict.push(breachChk && breachChk.checked && breachWords && schemaChk && schemaChk.checked
+                    ? '破限与结构化输出开关都在且默认开=过'
+                    : `破限与结构化输出开关都在且默认开=败(破限=${!!breachChk}/${breachChk?.checked} 词表=${!!breachWords} 结构化=${!!schemaChk}/${schemaChk?.checked})`);
+                let breachNote = 'ok';
+                if (breachChk) {
+                    breachChk.click();
+                    await new Promise(r => setTimeout(r, 120));
+                    const after = document.querySelector('input[data-act="breach"]');
+                    if (!after) breachNote = '点完开关不见了';
+                    else if (after.checked !== false) breachNote = '点了没关掉';
+                    else {
+                        after.click();
+                        await new Promise(r => setTimeout(r, 120));
+                        const back = document.querySelector('input[data-act="breach"]');
+                        if (!back?.checked) breachNote = '再点一次没开回来';
+                    }
+                } else breachNote = '没有开关';
+                verdict.push(breachNote === 'ok'
+                    ? '破限开关能关能开=过'
+                    : `破限开关能关能开=败(${breachNote})`);
+
                 /* ---- 事件详情二级页：点事件卡进去，只显示这一条，关掉回列表 ---- */
                 // 先切到事件页签
                 document.querySelector('.pw-rail-btn[data-tab="ev"]')?.click();
