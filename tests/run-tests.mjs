@@ -926,7 +926,7 @@ group('世界书（v0.5.1 自己遍历条目）');
     ok('填 0 比读 30 轮还长', pAll.length > p30.length);
 }
 
-/* ------------------------------------------- 正文读多少字可调（v0.5.6） */
+/* ------------------------------------------- 正文读多少字可调（v0.5.6/v0.5.7） */
 {
     // 造 20 条、每条 1200 字的长正文（自媒体那种量级）
     const mk = (n, len) => Array.from({ length: n }, (_, i) => ({
@@ -938,10 +938,10 @@ group('世界书（v0.5.1 自己遍历条目）');
     const ctxL = { ...globalThis.SillyTavern.getContext(), chat: mk(20, 1200) };
     const build = (cfg) => buildAdvancePrompt(normalizeConfig(cfg), dataX, ctxL, { slots: 1 }).prompt;
 
-    // ① 默认值：单条 3000（基本等于不砍）、每轮 3000
+    // ① 默认值：单条 3000（基本等于不砍）
     const d = normalizeConfig({});
     ok('默认单条最多读 3000 字', d.chatMessageMax === 3000);
-    ok('默认每轮预留 3000 字', d.chatTurnBudget === 3000);
+    ok('「每轮预留」这个字段已经删了', !('chatTurnBudget' in d));
 
     // ② 单条上限真的生效：默认 3000 时 1200 字的正文一个字都不砍
     const p5 = build({ chatHistoryTurns: 5 });
@@ -951,40 +951,34 @@ group('世界书（v0.5.1 自己遍历条目）');
     const p5old = build({ chatHistoryTurns: 5, chatMessageMax: 320 });
     ok('单条压到 320 后比默认短', p5.length > p5old.length + 3000);
 
-    // ④ 单条填 0 = 不限制，比默认还长（默认 3000 也够，所以这里用超大正文验证）
+    // ④ 单条填 0 = 不限制
     const ctxHuge = { ...globalThis.SillyTavern.getContext(), chat: mk(4, 8000) };
-    const pHugeDefault = buildAdvancePrompt(normalizeConfig({ chatHistoryTurns: 2, chatMessageMax: 3000, chatTurnBudget: 0 }), dataX, ctxHuge, { slots: 1 }).prompt;
-    const pHugeFree = buildAdvancePrompt(normalizeConfig({ chatHistoryTurns: 2, chatMessageMax: 0, chatTurnBudget: 0 }), dataX, ctxHuge, { slots: 1 }).prompt;
+    const pHugeDefault = buildAdvancePrompt(normalizeConfig({ chatHistoryTurns: 2, chatMessageMax: 3000 }), dataX, ctxHuge, { slots: 1 }).prompt;
+    const pHugeFree = buildAdvancePrompt(normalizeConfig({ chatHistoryTurns: 2, chatMessageMax: 0 }), dataX, ctxHuge, { slots: 1 }).prompt;
     ok('单条填 0 后能读到 3000 字之外的内容', pHugeFree.length > pHugeDefault.length + 5000);
 
-    // ⑤ 每轮预留真的限制总量：20 条 × 1200 字 = 24000 字；50 轮 × 200 字 = 10000 字的额度，塞不下
-    const pBudget = build({ chatHistoryTurns: 50, chatMessageMax: 0, chatTurnBudget: 200 });
-    const pNoBudget = build({ chatHistoryTurns: 50, chatMessageMax: 0, chatTurnBudget: 0 });
-    ok('每轮预留小的时候总量被压住', pNoBudget.length > pBudget.length + 10000);
-    ok('被压住时仍保留最新几条', pBudget.includes('第19条'));
+    // ⑤ 总量由「读几轮 × 单条上限」天然封住，不需要额外的预算字段
+    const p50free = build({ chatHistoryTurns: 50, chatMessageMax: 0 });
+    const p50cut = build({ chatHistoryTurns: 50, chatMessageMax: 200 });
+    ok('单条上限小的时候总量跟着小', p50free.length > p50cut.length + 10000);
+    ok('被削的时候仍保留最新几条', p50cut.includes('第19条'));
+    ok('被削的时候旧的那条还在（不会因为上限小就丢轮数）', p50cut.includes('第0条'));
 
-    // ⑥ 每轮填 0 = 不封顶
-    const c0 = normalizeConfig({ chatTurnBudget: 0 });
-    ok('每轮预留填 0 就是 0', c0.chatTurnBudget === 0);
-
-    // ⑦ 读几轮填 0（全部）时总量不封顶，每轮预留再小也不砍
-    const pAllLo = build({ chatHistoryTurns: 0, chatMessageMax: 0, chatTurnBudget: 100 });
-    const pAllHi = build({ chatHistoryTurns: 0, chatMessageMax: 3000, chatTurnBudget: 3000 });
-    ok('读几轮填 0 时每轮预留不生效（两个都一样长）', pAllLo.length === pAllHi.length);
-
-    // ⑧ 老配置没有这两个字段 → 走新默认
+    // ⑥ 老配置没有这个字段 → 走新默认
     const oldC = normalizeConfig({ cfgVersion: 5, chatHistoryTurns: 8 });
     ok('老配置升级后单条上限走新默认', oldC.chatMessageMax === 3000);
-    ok('老配置升级后每轮预留走新默认', oldC.chatTurnBudget === 3000);
+    const v6 = normalizeConfig({ cfgVersion: 6, chatTurnBudget: 500 });
+    ok('v6 配置里的 chatTurnBudget 被丢掉', !('chatTurnBudget' in v6));
+    ok('v6 配置升级到 v8', v6.cfgVersion === 8);
 
-    // ⑨ 边界夹取
+    // ⑦ 边界夹取
     ok('单条上限负数归 0', normalizeConfig({ chatMessageMax: -100 }).chatMessageMax === 0);
-    ok('每轮预留超上限被夹住', normalizeConfig({ chatTurnBudget: 999999 }).chatTurnBudget === 200000);
+    ok('单条上限超上限被夹住', normalizeConfig({ chatMessageMax: 999999 }).chatMessageMax === 200000);
 
-    // ⑩ 「刚才发生了什么」也吃单条上限：以前写死 420，设置调到 0 后不该再被砍
+    // ⑧ 「刚才发生了什么」也吃单条上限：以前写死 420，设置调到 0 后不该再被砍
     const ctxShort = { ...globalThis.SillyTavern.getContext(), chat: mk(2, 8000) };
-    const sceneFree = buildAdvancePrompt(normalizeConfig({ chatHistoryTurns: 1, chatMessageMax: 0, chatTurnBudget: 0 }), dataX, ctxShort, { slots: 1 }).prompt;
-    const sceneCut = buildAdvancePrompt(normalizeConfig({ chatHistoryTurns: 1, chatMessageMax: 420, chatTurnBudget: 0 }), dataX, ctxShort, { slots: 1 }).prompt;
+    const sceneFree = buildAdvancePrompt(normalizeConfig({ chatHistoryTurns: 1, chatMessageMax: 0 }), dataX, ctxShort, { slots: 1 }).prompt;
+    const sceneCut = buildAdvancePrompt(normalizeConfig({ chatHistoryTurns: 1, chatMessageMax: 420 }), dataX, ctxShort, { slots: 1 }).prompt;
     ok('「刚才发生了什么」跟着单条上限走', sceneFree.length > sceneCut.length + 5000);
 }
 
@@ -1445,7 +1439,7 @@ group('流式输出（v0.5.5）');
     {
         const old = normalizeConfig({ cfgVersion: 5, jsonSchema: true, breach: true });
         ok('老配置的 jsonSchema=true 升级后变成关', old.jsonSchema === false);
-        ok('老配置升级后 cfgVersion 变成 7', old.cfgVersion === 7);
+        ok('老配置升级后 cfgVersion 变成 8', old.cfgVersion === 8);
         const newer = normalizeConfig({ cfgVersion: 6, jsonSchema: true });
         ok('已经是 v6 的配置里用户自己打开的就保留', newer.jsonSchema === true);
     }

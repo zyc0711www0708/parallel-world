@@ -568,15 +568,14 @@
                     ? '读最近几轮默认 10=过'
                     : `读最近几轮默认 10=败(值=${turnsInput?.value})`);
 
-                /* ---- v0.5.6：正文读多少字也能调（单条上限 / 每轮预留）----
+                /* ---- v0.5.6：正文读多少字也能调（单条上限）----
                    以前单条写死 320 字，导致读 5 轮和读 50 轮字数差不多。
-                   这三个数字必须都在设置页，且默认 3000 / 3000。 */
+                   v0.5.7 按用户要求删掉了「每轮预留」，只留这一个数字。 */
                 const msgMaxInput = document.querySelector('[data-set="cfg:chatMessageMax"]');
-                const turnBudgetInput = document.querySelector('[data-set="cfg:chatTurnBudget"]');
-                verdict.push(msgMaxInput && turnBudgetInput
-                    && String(msgMaxInput.value) === '3000' && String(turnBudgetInput.value) === '3000'
-                    ? '单条最多读多少字 / 每轮预留都在且默认 3000=过'
-                    : `正文读多少字控件=败(单条=${msgMaxInput?.value} 每轮=${turnBudgetInput?.value})`);
+                const turnBudgetGone = document.querySelector('[data-set="cfg:chatTurnBudget"]');
+                verdict.push(msgMaxInput && !turnBudgetGone && String(msgMaxInput.value) === '3000'
+                    ? '单条最多读多少字默认 3000、每轮预留已删除=过'
+                    : `正文读多少字控件=败(单条=${msgMaxInput?.value} 每轮预留还在=${!!turnBudgetGone})`);
 
                 /* ---- v0.5.5：流式输出（默认开）与「查看本轮看到了什么」（默认关）----
                    用户的组合要求是「流式默认开、结构化输出默认关、查看默认关」。
