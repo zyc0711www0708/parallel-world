@@ -635,7 +635,7 @@ group('世界书（v0.4.5）');
     ok('globalScanData 带了角色描述', String(seen.scanData.characterDescription).includes('大三学生'));
     ok('globalScanData 带了用户人设', String(seen.scanData.personaDescription).includes('程序员'));
 
-    // ④ 超预算要截断并留提示
+    // ④ 超预算要截断并留提示，而且**总长不能超预算**（以前只留 72%，白丢三分之一）
     const long = 'A'.repeat(500);
     const ctxHuge = {
         ...ctx,
@@ -644,6 +644,40 @@ group('世界书（v0.4.5）');
     const wbHuge = await collectWorldbook(normalizeConfig({ worldbookBudget: 100 }), ctxHuge);
     ok('超预算会被截断', wbHuge.text.length < 400);
     ok('截断处有提示文字', wbHuge.text.includes('世界书还有'));
+    ok('截断后总长不超过预算', wbHuge.text.length <= 100);
+    ok('裁剪后仍尽量贴满预算（≥90%）', wbHuge.text.length >= 90);
+    ok('报告了裁剪前的原始字数', wbHuge.raw === 1002);
+
+    // ④-b 刚好在预算内就一点都不动
+    const exact = 'B'.repeat(99);
+    const ctxExact = { ...ctx, getWorldInfoPrompt: async () => ({ worldInfoBefore: exact, worldInfoAfter: '', worldInfoDepth: [] }) };
+    const wbExact = await collectWorldbook(normalizeConfig({ worldbookBudget: 100 }), ctxExact);
+    ok('没超预算时原样保留、不加提示', wbExact.text === exact);
+
+    // ④-c 勾了「不限」就一个字都不砍
+    const wbUnlimited = await collectWorldbook(normalizeConfig({ worldbookBudget: 100, worldbookUnlimited: true }), ctxHuge);
+    ok('勾了不限就不砍字数', wbUnlimited.text.length === 1002 && !wbUnlimited.text.includes('世界书还有'));
+
+    // ④-d 深度条目是 {entries:[...]} 形状，不能只读 content
+    const ctxDepth = {
+        ...ctx,
+        getWorldInfoPrompt: async () => ({
+            worldInfoBefore: '', worldInfoAfter: '',
+            worldInfoDepth: [{ depth: 2, role: 0, entries: ['【深度A】', '【深度B】'] }],
+        }),
+    };
+    const wbDepth = await collectWorldbook(normalizeConfig({}), ctxDepth);
+    ok('深度条目按 entries 数组读全', wbDepth.text.includes('深度A') && wbDepth.text.includes('深度B'));
+
+    // ④-e 扫码条数不能比 chatHistoryLimit 少（它是给模型看的轮数，不是扫世界书的条数）
+    let scannedLen = 0;
+    const ctxMany = {
+        ...ctx,
+        chat: Array.from({ length: 40 }, (_, i) => ({ is_user: i % 2 === 0, name: i % 2 ? '苏露璃' : '我', mes: `第${i}条` })),
+        getWorldInfoPrompt: async (chat) => { scannedLen = chat.length; return { worldInfoBefore: 'x', worldInfoAfter: '', worldInfoDepth: [] }; },
+    };
+    await collectWorldbook(normalizeConfig({ chatHistoryLimit: 3 }), ctxMany);
+    ok('世界书扫描条数不受 chatHistoryLimit 缩小（至少 24 条）', scannedLen >= 24);
 
     // ⑤ 酒馆版本太老没有这个函数：不能崩，只报一句
     const wbNoApi = await collectWorldbook(normalizeConfig({}), { ...ctx, getWorldInfoPrompt: undefined });
