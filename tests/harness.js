@@ -499,6 +499,30 @@
                     ? '三个要求框能连续输入=过'
                     : `三个要求框能连续输入=败(共${typedLog.length}个 ${typedLog.join(' / ')})`);
 
+                /* ---- 防 OOC 卡：开关点得动、冲突偏好三档都在 ---- */
+                const oocChk = document.querySelector('input[data-act="ooc-guard"]');
+                const biasSel = document.querySelector('select[data-set="cfg:conflictBias"]');
+                const oocCard = [...document.querySelectorAll('.pw-card')].find(c => /防 OOC/.test(c.textContent));
+                let oocNote = 'ok';
+                if (!oocChk) oocNote = '没有开关';
+                else if (!biasSel) oocNote = '没有冲突偏好下拉';
+                else {
+                    const before = oocChk.checked;
+                    oocChk.click();               // 产品走 click 委派，不能手改 checked
+                    await new Promise(r => setTimeout(r, 120));
+                    const after = document.querySelector('input[data-act="ooc-guard"]')?.checked;
+                    if (after === before) oocNote = '点了没反应';
+                    else {
+                        // 再点回来，别把状态留在测试里
+                        document.querySelector('input[data-act="ooc-guard"]')?.click();
+                        await new Promise(r => setTimeout(r, 120));
+                    }
+                }
+                const biasCount = biasSel ? biasSel.options.length : 0;
+                verdict.push(oocNote === 'ok' && biasCount === 3 && !!oocCard
+                    ? '防 OOC 卡与冲突偏好=过'
+                    : `防 OOC 卡与冲突偏好=败(开关=${oocNote} 档位=${biasCount} 卡片=${!!oocCard})`);
+
                 lines.unshift(`harness: ${verdict.join(' ')}｜${ok.join(' + ')}`);
                 lines.push(`错误：${errors.length ? errors.join(' | ') : '无'}`);
                 status.textContent = lines.join('\n');

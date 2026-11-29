@@ -458,6 +458,89 @@ group('存档层 store.js');
     ok('能还原到上一张快照', restored && restored.worldClock !== '第 99 日');
 }
 
+/* ------------------------------------------------- 9 防 OOC / 事件不等于冲突 */
+
+group('防 OOC（角色态度别跑偏）');
+{
+    // 角色卡里写明"暗恋 + 室友"，这两条必须被认出来并摆进提示词
+    const oocCtx = installFakeST({
+        characters: [{
+            name: '露璃',
+            description: '露璃是你的合租室友。她暗恋你很久了，但一直没说出来。',
+            personality: '嘴硬心软',
+            scenario: '出租屋，清早。',
+        }],
+        chat: [{ is_user: false, name: '露璃', mes: '大清早屋里嗡嗡响，她皱着眉敲门。' }],
+    });
+    const cfgOoc = normalizeConfig({});
+    const cluesOoc = worldClues(globalThis.SillyTavern.getContext(), cfgOoc);
+    ok('worldClues 会返回关系线索', Array.isArray(cluesOoc.relations) && cluesOoc.relations.length > 0);
+    ok('认出「暗恋」属于亲密／爱慕', cluesOoc.relations.some(r => r.tag === '亲密／爱慕' && r.words.includes('暗恋')));
+    ok('认出「室友」属于信任／亲近', cluesOoc.relations.some(r => r.tag === '信任／亲近' && r.words.includes('室友')));
+
+    const bOoc = buildAdvancePrompt(cfgOoc, { modules: [], npcs: [] }, globalThis.SillyTavern.getContext(), { slots: 1 });
+    ok('系统提示有【角色态度怎么写｜防 OOC】段', bOoc.systemPrompt.includes('【角色态度怎么写｜防 OOC'));
+    ok('态度基线写了 60~90', bOoc.systemPrompt.includes('60~90'));
+    ok('写了「找不到任何敌对依据时，不要写 40 以下」', bOoc.systemPrompt.includes('不要写 40 以下'));
+    ok('写了态度要沿用上一轮', bOoc.systemPrompt.includes('沿用它，不要每轮重新起步'));
+    ok('正文带【角色卡里写明的关系】段', bOoc.prompt.includes('【角色卡里写明的关系'));
+    ok('关系段里列出了〔亲密／爱慕〕暗恋', /〔亲密／爱慕〕[^\n]*暗恋/.test(bOoc.prompt));
+
+    // 关掉防 OOC 后这一段不再出现
+    const bOff = buildAdvancePrompt(normalizeConfig({ oocGuard: false }), { modules: [], npcs: [] }, globalThis.SillyTavern.getContext(), { slots: 1 });
+    ok('关掉防 OOC 后不再插这段规则', !bOff.systemPrompt.includes('【角色态度怎么写｜防 OOC'));
+
+    // 事件不等于冲突
+    ok('系统提示有【事件不等于冲突】段', bOoc.systemPrompt.includes('【事件不等于冲突】'));
+    ok('明确写了日常生活也算事件', bOoc.systemPrompt.includes('日常生活本身就是合格的事件'));
+    ok('写了不要整轮都是冲突事件', bOoc.systemPrompt.includes('不要整轮都是 danger'));
+
+    // 冲突偏好三档
+    const peace = buildAdvancePrompt(normalizeConfig({ conflictBias: 'peaceful' }), { modules: [], npcs: [] }, globalThis.SillyTavern.getContext(), { slots: 1 });
+    ok('peaceful 档要求本轮不加冲突', peace.systemPrompt.includes('这一轮不要新增冲突'));
+    const drama = buildAdvancePrompt(normalizeConfig({ conflictBias: 'dramatic' }), { modules: [], npcs: [] }, globalThis.SillyTavern.getContext(), { slots: 1 });
+    ok('dramatic 档保留允许坏消息', drama.systemPrompt.includes('允许坏消息'));
+    ok('默认档是生活为主', buildAdvancePrompt(normalizeConfig({}), { modules: [], npcs: [] }, globalThis.SillyTavern.getContext(), { slots: 1 }).systemPrompt.includes('多数时候世界只是平常地运转'));
+
+    // 额外要求必须落在系统提示最末尾，并声明优先级最高
+    const guided = buildAdvancePrompt(normalizeConfig({ eventGuide: '多写生活细节', userGuide: '态度温柔一点' }), { modules: [], npcs: [] }, globalThis.SillyTavern.getContext(), { slots: 1 });
+    ok('附加要求后面有【最后再确认一次｜优先级最高】', guided.systemPrompt.includes('【最后再确认一次｜优先级最高】'));
+    ok('优先级声明在 JSON 结构之后', guided.systemPrompt.indexOf('【最后再确认一次') > guided.systemPrompt.indexOf('"inject_summary"'));
+    ok('声明了与默认规则冲突以用户为准', guided.systemPrompt.includes('一律以用户的要求为准'));
+
+    // 态度值要能延续：模型没给态度词、数值是默认 50 时，保留上一轮的值
+    const npcData = { turn: 0, modules: [], npcs: [{ id: 'npc_x', name: '露璃', attitude: '暗恋，口是心非', attitudeLevel: 78, emotion: '烦躁', emotionLevel: 62 }], npcRelations: [], inject: { globalSummary: '', moduleSummaries: [] }, factionReputation: {}, globalState: { title: '', detail: '' }, worldClock: '' };
+    // 用 id 不变的方式直接走 upsertNpc：先摆一个已有档案，再 applyResult 只更新想法
+    const shp = shapeResult({ npcs: [{ name: '露璃', current_thought: '她其实在担心他把线路弄坏' }] });
+    applyResult(npcData, shp, normalizeConfig({ npcUpdateCount: 6 }));
+    const kept = npcData.npcs.find(n => n.name === '露璃');
+    ok('模型没给态度时保留上一轮态度值', kept && kept.attitudeLevel === 78, `实得 ${kept && kept.attitudeLevel}`);
+    ok('模型没给态度词时保留上一轮态度词', kept && kept.attitude === '暗恋，口是心非');
+    ok('模型没给情绪时保留上一轮情绪', kept && kept.emotion === '烦躁');
+
+    // 模型明确改了态度就认
+    const shp2 = shapeResult({ npcs: [{ name: '露璃', attitude: '戒备', attitude_level: 30 }] });
+    applyResult(npcData, shp2, normalizeConfig({ npcUpdateCount: 6 }));
+    ok('模型明确给出新态度时更新', npcData.npcs.find(n => n.name === '露璃').attitudeLevel === 30);
+}
+
+group('注入里的态度锚点');
+{
+    const injData = {
+        worldClock: '斗罗历2888年12月5日下午2点15分',
+        modules: [],
+        npcs: [{ name: '露璃', attitude: '暗恋，嘴上嫌弃', attitudeLevel: 78, emotion: '烦躁', emotionLevel: 62, location: '出租屋客厅', currentThought: '他怎么还不出来' }],
+    };
+    const t = buildInjectText(normalizeConfig({}), injData);
+    ok('注入里有【角色态度锚点】', t.includes('【角色态度锚点'));
+    ok('注入里带对用户角色态度', t.includes('对用户角色态度：暗恋，嘴上嫌弃'));
+    ok('注入里带态度数值', t.includes('78/100'));
+    ok('注入里带此刻情绪', t.includes('此刻情绪：烦躁'));
+    const tOff = buildInjectText(normalizeConfig({ oocGuard: false }), injData);
+    ok('关掉防 OOC 后注入里没有态度锚点', !tOff.includes('【角色态度锚点'));
+    ok('但态度数值仍然注入（那是事实）', tOff.includes('对用户角色态度：暗恋，嘴上嫌弃'));
+}
+
 /* ------------------------------------------------------------------ 收尾 */
 
 console.log(`\n${'-'.repeat(46)}`);
