@@ -674,14 +674,14 @@
 
                 /* ---- v0.5.0：破限开关 + 结构化输出开关 ----
                    v0.5.5 起结构化输出默认关（用户的中转不认 response_format），
-                   破限仍默认开。这里就按新默认断言。 */
+                   破限仍默认开。v0.6.0 起破限的细项搬到独立页，词表不再在设置页。 */
                 const breachChk = document.querySelector('input[data-act="breach"]');
-                const breachWords = document.querySelector('[data-set="cfg:breachWords"]');
+                const breachOpen = document.querySelector('[data-act="open-breach"]');
                 const schemaChkCfg = document.querySelector('input[data-act="json-schema"]');
-                verdict.push(breachChk && breachChk.checked && breachWords
+                verdict.push(breachChk && breachChk.checked && breachOpen
                     && schemaChkCfg && schemaChkCfg.checked === false
                     ? '破限默认开、结构化输出默认关=过'
-                    : `破限默认开、结构化输出默认关=败(破限=${!!breachChk}/${breachChk?.checked} 词表=${!!breachWords} 结构化=${!!schemaChkCfg}/${schemaChkCfg?.checked})`);
+                    : `破限默认开、结构化输出默认关=败(破限=${!!breachChk}/${breachChk?.checked} 入口=${!!breachOpen} 结构化=${!!schemaChkCfg}/${schemaChkCfg?.checked})`);
                 let breachNote = 'ok';
                 if (breachChk) {
                     breachChk.click();
@@ -699,6 +699,61 @@
                 verdict.push(breachNote === 'ok'
                     ? '破限开关能关能开=过'
                     : `破限开关能关能开=败(${breachNote})`);
+
+                /* ---- v0.6.0：破限独立页，每个小功能一个开关 ---- */
+                let pageNote = 'ok';
+                const entry = document.querySelector('[data-act="open-breach"]');
+                if (!entry) pageNote = '设置页没有打开破限设置的入口';
+                else {
+                    entry.click();
+                    await new Promise(r => setTimeout(r, 150));
+                    const need = [
+                        ['[data-set="cfg:breachCleanLevel"]', '清洗档位'],
+                        ['input[data-act="breach-clean-jailbreak"]', '越狱清洗'],
+                        ['input[data-act="breach-clean-route"]', '防路由'],
+                        ['[data-set="cfg:breachCustomRules"]', '自定义清洗'],
+                        ['input[data-act="breach-mask"]', '打码'],
+                        ['input[data-act="breach-mask-codepoint"]', '码点打码'],
+                        ['[data-set="cfg:breachEscape"]', '转义档位'],
+                        ['input[data-act="breach-escape-worldbook"]', '转义世界书'],
+                        ['input[data-act="breach-escape-history"]', '转义正文'],
+                        ['input[data-act="breach-padding"]', '中性填充'],
+                        ['[data-set="cfg:breachPaddingChars"]', '填充字数'],
+                        ['input[data-act="breach-think-repair"]', 'think 修补'],
+                    ];
+                    const missing = need.filter(([sel]) => !document.querySelector(sel)).map(([, name]) => name);
+                    if (missing.length) pageNote = `缺 ${missing.join('/')}`;
+                    else {
+                        // 逐个点一遍所有开关，确认都能切换且不会把页面弄崩
+                        const switches = need.map(([sel]) => sel).filter(sel => sel.startsWith('input'));
+                        for (const sel of switches) {
+                            const box = document.querySelector(sel);
+                            const was = box.checked;
+                            box.click();
+                            await new Promise(r => setTimeout(r, 60));
+                            const now = document.querySelector(sel);
+                            if (!now) { pageNote = `${sel} 点完消失`; break; }
+                            if (now.checked === was) { pageNote = `${sel} 点了没变`; break; }
+                            now.click();
+                            await new Promise(r => setTimeout(r, 60));
+                            const backBox = document.querySelector(sel);
+                            if (!backBox) { pageNote = `${sel} 点回来时消失了`; break; }
+                            if (backBox.checked !== was) { pageNote = `${sel} 没点回来`; break; }
+                        }
+                    }
+                    if (pageNote === 'ok') {
+                        const backBtn = document.querySelector('[data-act="close-breach"]');
+                        if (!backBtn) pageNote = '没有返回按钮';
+                        else {
+                            backBtn.click();
+                            await new Promise(r => setTimeout(r, 150));
+                            if (!document.querySelector('input[data-act="breach"]')) pageNote = '返回后没回到设置页';
+                        }
+                    }
+                }
+                verdict.push(pageNote === 'ok'
+                    ? '破限独立页：入口、全部分项开关、返回=过'
+                    : `破限独立页：入口、全部分项开关、返回=败(${pageNote})`);
 
                 /* ---- 事件详情二级页：点事件卡进去，只显示这一条，关掉回列表 ---- */
                 // 先切到事件页签

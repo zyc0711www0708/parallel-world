@@ -211,13 +211,20 @@ async function runGeneration({ slots, singleId = null, label = '推进世界' } 
                 structured: !!res.structured,
                 schemaFallback: !!res.schemaFallback,
                 guard: res.guard || null,
+                thinkRepaired: !!res.thinkRepaired,
             };
             text = res.text;
             value = res.value || null;
             state.lastRaw = String(text).slice(0, 4000);
-            if (res.guard && (res.guard.cleaned || res.guard.masked)) {
-                log(`破限：改写 ${res.guard.cleaned} 处措辞，打码 ${res.guard.masked} 个词`);
+            if (res.guard && (res.guard.cleaned || res.guard.masked || res.guard.escaped || res.guard.padded)) {
+                const bits = [];
+                if (res.guard.cleaned) bits.push(`改写 ${res.guard.cleaned} 处措辞`);
+                if (res.guard.masked) bits.push(`打码 ${res.guard.masked} 个词`);
+                if (res.guard.escaped) bits.push(`转义 ${res.guard.escaped} 个字`);
+                if (res.guard.padded) bits.push(`填充 ${res.guard.padded} 字噪音`);
+                log(`破限：${bits.join('，')}`);
             }
+            if (res.thinkRepaired) log('输出里有一段没开头的思维内容，已补上开头标签再解析');
             if (res.schemaFallback) log('结构化输出不被上游接受，已退回纯文本模式（本次仍然成功）');
 
             // 结构化输出成功时，酒馆已经把 JSON 抽好了，不用再抠一遍文本。
