@@ -1254,11 +1254,11 @@ group('注音档位 + 思考控制（v0.7.0）');
     ok('nativeThinking 白名单外退回 forbid', normalizeConfig({ nativeThinking: 'none' }).nativeThinking === 'forbid');
     ok('breachMaskStyle=zhuyin 被接受', normalizeConfig({ breachMaskStyle: 'zhuyin' }).breachMaskStyle === 'zhuyin');
     ok('老配置的 breachMaskCodepoint=true 迁成 codepoint', normalizeConfig({ breachMaskCodepoint: true }).breachMaskStyle === 'codepoint');
-    // v0.8.0：输入编码收成一个四选一。选注音 = 敏感词换注音，**不做整段转义**
-    // （整段注音会把 token 白烧一遍，双马尾也只是词级替换）。
+    // v0.8.1：输入编码是一个四选一。选注音 = **整段**换成注音（不只是词级替换）。
+    // v0.8.0 曾把它降级成「只把敏感词换注音」，破限当场变弱（用户 m09795 实测）。
     const inZy = normalizeConfig({ breachInputMode: 'zhuyin', cfgVersion: 11 });
     ok('输入编码选注音：打码风格跟着变注音', inZy.breachMaskStyle === 'zhuyin');
-    ok('输入编码选注音：整段转义保持关', inZy.breachEscape === 'off');
+    ok('输入编码选注音：整段转义也跟着开', inZy.breachEscape === 'zhuyin');
     ok('输入编码选码点：整段转义跟着开', normalizeConfig({ breachInputMode: 'compact', cfgVersion: 11 }).breachEscape === 'compact');
     ok('老配置的 breachEscape=zhuyin 迁成输入编码注音', normalizeConfig({ breachEscape: 'zhuyin' }).breachInputMode === 'zhuyin');
 }
