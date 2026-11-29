@@ -523,6 +523,46 @@
                     ? '防 OOC 卡与冲突偏好=过'
                     : `防 OOC 卡与冲突偏好=败(开关=${oocNote} 档位=${biasCount} 卡片=${!!oocCard})`);
 
+                /* ---- v0.4.5：一致性开关 / 世界书卡 / 字数下限 / 事件详情页 ---- */
+                const consChk = document.querySelector('input[data-act="consistency"]');
+                const wbChk = document.querySelector('input[data-act="worldbook"]');
+                const wbBudget = document.querySelector('[data-set="cfg:worldbookBudget"]');
+                const minInput = document.querySelector('[data-set="cfg:npcFieldMin"]');
+                const maxInput = document.querySelector('[data-set="cfg:npcFieldMax"]');
+                verdict.push(consChk && wbChk && wbBudget && minInput && maxInput
+                    ? '一致性/世界书/字数下限控件都在=过'
+                    : `一致性/世界书/字数下限控件都在=败(一致性=${!!consChk} 世界书=${!!wbChk} 预算=${!!wbBudget} 下限=${!!minInput} 上限=${!!maxInput})`);
+                verdict.push(minInput && String(minInput.value) === '60' && maxInput && String(maxInput.value) === '200'
+                    ? '字数默认 60~200=过'
+                    : `字数默认 60~200=败(下限=${minInput?.value} 上限=${maxInput?.value})`);
+
+                /* ---- 事件详情二级页：点事件卡进去，只显示这一条，关掉回列表 ---- */
+                // 先切到事件页签
+                document.querySelector('.pw-rail-btn[data-tab="ev"]')?.click();
+                await new Promise(r => setTimeout(r, 150));
+                const listBefore = document.querySelectorAll('.pw-mod').length;
+                const opener = document.querySelector('[data-act="open-module"]');
+                let detailNote = 'ok';
+                if (!opener) detailNote = '没有可点的事件卡';
+                else {
+                    opener.click();
+                    await new Promise(r => setTimeout(r, 150));
+                    const page = document.querySelector('.pw-detailpage');
+                    const stillList = document.querySelectorAll('.pw-mod').length;
+                    if (!page) detailNote = '点了没进详情页';
+                    else if (stillList !== 0) detailNote = `详情页里还混着列表(${stillList})`;
+                    else {
+                        // 关掉要能回到列表
+                        document.querySelector('[data-act="close-detail"]')?.click();
+                        await new Promise(r => setTimeout(r, 150));
+                        const back = document.querySelectorAll('.pw-mod').length;
+                        if (back !== listBefore) detailNote = `关掉后没回到列表(${back}/${listBefore})`;
+                    }
+                }
+                verdict.push(detailNote === 'ok'
+                    ? '事件详情页能进能出=过'
+                    : `事件详情页能进能出=败(${detailNote})`);
+
                 lines.unshift(`harness: ${verdict.join(' ')}｜${ok.join(' + ')}`);
                 lines.push(`错误：${errors.length ? errors.join(' | ') : '无'}`);
                 status.textContent = lines.join('\n');

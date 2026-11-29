@@ -9,6 +9,7 @@ import { extractJson, shapeResult, normalizeImpact, clampProgress } from '../lib
 import { advanceTurn, applyResult, effectiveImpact, looksLikeInventedCalendar, missingSlotCount, sortForInject } from '../lib/engine.js';
 import { buildInjectText, applyInject, INJECT_KEY } from '../lib/inject.js';
 import { buildAdvancePrompt, buildSinglePrompt, stripExclusionTags, worldClues } from '../lib/prompt.js';
+import { collectWorldbook } from '../lib/worldbook.js';
 import { ensureSchedule, shouldRoll, rollDie, recordRoll, decayDice } from '../lib/dice.js';
 import * as think from '../lib/think.js';
 import { loadData, saveData, clearData, isDataEmpty, snapshot, restoreLatestSnapshot } from '../lib/store.js';
@@ -541,8 +542,131 @@ group('注入里的态度锚点');
     ok('但态度数值仍然注入（那是事实）', tOff.includes('对用户角色态度：暗恋，嘴上嫌弃'));
 }
 
-/* ------------------------------------------------------------------ 收尾 */
+/* ------------------------------------------------ 角色一致性（v0.4.5） */
 
+group('角色一致性（v0.4.5）');
+{
+    const ctx = {
+        characters: [{
+            name: '苏露璃',
+            description: '大三学生，正在准备保研夏令营。',
+            personality: '含蓄，自尊心强',
+            scenario: '',
+            mes: '',
+        }],
+        characterId: 0,
+        chat: [
+            { is_user: true, name: '我', mes: '我和她在客厅打游戏打得很晚。' },
+            { is_user: false, name: '苏露璃', mes: '她被我赶回次卧，关门时顿了一下，没说话。' },
+        ],
+        chatMetadata: {},
+    };
+    const cfgOn = normalizeConfig({ consistency: true });
+    const built = buildAdvancePrompt(cfgOn, { modules: [], npcs: [], inject: {}, turn: 3 }, ctx, { slots: 1 });
+
+    ok('系统提示有【角色档案怎么写｜一致性】段',
+        built.systemPrompt.includes('【角色档案怎么写｜一致性'));
+    ok('要求想法用第一人称', built.systemPrompt.includes('第一人称'));
+    ok('给了旁白式反例', built.systemPrompt.includes('她心里有些不满'));
+    ok('态度必须和档案对得上', built.systemPrompt.includes('对得上'));
+    ok('必须和刚发生的事挂钩', built.systemPrompt.includes('刚发生的事'));
+    ok('用词口吻按身份挑', built.systemPrompt.includes('身份'));
+    ok('口吻权重明确低于身份判断', built.systemPrompt.includes('权重低于'));
+    ok('有知识边界要求', built.systemPrompt.includes('知识边界'));
+    ok('正文有【刚才发生了什么】段', built.prompt.includes('【刚才发生了什么'));
+    ok('刚才发生了什么里带了最近的剧情', built.prompt.includes('被我赶回次卧') || built.prompt.includes('打游戏打得很晚'));
+
+    const cfgOff = normalizeConfig({ consistency: false });
+    const builtOff = buildAdvancePrompt(cfgOff, { modules: [], npcs: [], inject: {}, turn: 3 }, ctx, { slots: 1 });
+    ok('关掉一致性后不再插那段规则',
+        !builtOff.systemPrompt.includes('【角色档案怎么写｜一致性'));
+
+    // 字数字段：下限只管要写内容的那 10 个，标签类字段不受约束
+    const builtWords = buildAdvancePrompt(normalizeConfig({ npcFieldMin: 60, npcFieldMax: 200 }),
+        { modules: [], npcs: [], inject: {}, turn: 1 }, ctx, { slots: 1 });
+    ok('字数规则写了下限 60', builtWords.systemPrompt.includes('60'));
+    ok('字数规则写了上限 200', builtWords.systemPrompt.includes('200'));
+    ok('明确态度词不受下限约束',
+        builtWords.systemPrompt.includes('attitude') || builtWords.systemPrompt.includes('态度词'));
+    ok('写了多几个字不用删（不硬截断）',
+        builtWords.systemPrompt.includes('不用删') || builtWords.systemPrompt.includes('多几个字'));
+}
+
+/* ------------------------------------------------ 世界书（v0.4.5） */
+
+group('世界书（v0.4.5）');
+{
+    const ctx = {
+        characters: [{ name: '苏露璃', description: '大三学生', personality: '含蓄', scenario: '' }],
+        characterId: 0,
+        chat: [{ is_user: true, name: '我', mes: '今天一起去图书馆。' }],
+        maxContext: 8192,
+        powerUserSettings: { persona_description: '用户是个程序员' },
+    };
+    const data = { modules: [], npcs: [], inject: {}, turn: 2 };
+
+    // ① 关掉开关时一个字都不去读
+    const wbOff = await collectWorldbook(normalizeConfig({ worldbook: false }), ctx);
+    ok('关掉世界书开关时不读', wbOff.text === '' && wbOff.error === '');
+
+    // ② 预算填 0 也不读
+    const wbZero = await collectWorldbook(normalizeConfig({ worldbookBudget: 0 }), ctx);
+    ok('预算填 0 时不读', wbZero.text === '');
+
+    // ③ 正常读：能拿到条目、倒序的 chat、isDryRun 必须是 true、带 globalScanData
+    let seen = null;
+    const ctxFull = {
+        ...ctx,
+        getWorldInfoPrompt: async (chat, maxContext, isDryRun, scanData) => {
+            seen = { chat, isDryRun, scanData };
+            return {
+                worldInfoBefore: '【设定】苏露璃住三层次卧。',
+                worldInfoAfter: '【设定】这栋楼是老公寓，夜里会停电。',
+                worldInfoDepth: [{ content: '【深度】楼下便利店二十四小时。' }],
+            };
+        },
+    };
+    const wb = await collectWorldbook(normalizeConfig({}), ctxFull);
+    ok('读到了世界书内容', wb.text.includes('三层次卧') && wb.text.includes('夜里会停电'));
+    ok('深度条目也合进来了', wb.text.includes('二十四小时'));
+    ok('统计条目数大于 0', wb.count > 0);
+    ok('isDryRun 传的是 true（不能污染酒馆状态）', seen.isDryRun === true);
+    ok('chat 是倒序传的（新的在前）', seen.chat.length === 1);
+    ok('globalScanData 带了角色描述', String(seen.scanData.characterDescription).includes('大三学生'));
+    ok('globalScanData 带了用户人设', String(seen.scanData.personaDescription).includes('程序员'));
+
+    // ④ 超预算要截断并留提示
+    const long = 'A'.repeat(500);
+    const ctxHuge = {
+        ...ctx,
+        getWorldInfoPrompt: async () => ({ worldInfoBefore: long, worldInfoAfter: long, worldInfoDepth: [] }),
+    };
+    const wbHuge = await collectWorldbook(normalizeConfig({ worldbookBudget: 100 }), ctxHuge);
+    ok('超预算会被截断', wbHuge.text.length < 400);
+    ok('截断处有提示文字', wbHuge.text.includes('世界书还有'));
+
+    // ⑤ 酒馆版本太老没有这个函数：不能崩，只报一句
+    const wbNoApi = await collectWorldbook(normalizeConfig({}), { ...ctx, getWorldInfoPrompt: undefined });
+    ok('没有 getWorldInfoPrompt 时不抛异常', wbNoApi.text === '' && !!wbNoApi.error);
+
+    // ⑥ 读世界书抛错也要兜住
+    const ctxBoom = { ...ctx, getWorldInfoPrompt: async () => { throw new Error('炸了'); } };
+    const wbBoom = await collectWorldbook(normalizeConfig({}), ctxBoom);
+    ok('读世界书出错被兜住', wbBoom.text === '' && wbBoom.error.includes('炸了'));
+
+    // ⑦ 真读进 prompt 里
+    const ctxReal = {
+        ...ctx,
+        getWorldInfoPrompt: async () => ({ worldInfoBefore: '【设定】苏露璃住三层次卧。', worldInfoAfter: '', worldInfoDepth: [] }),
+    };
+    const wbReal = await collectWorldbook(normalizeConfig({}), ctxReal);
+    const built = buildAdvancePrompt(normalizeConfig({}), data, ctx, { slots: 1, worldbook: wbReal.text });
+    ok('世界书内容进到了推进提示里', built.prompt.includes('三层次卧'));
+    ok('带【世界书设定】小标题', built.prompt.includes('【世界书设定'));
+    ok('说明了这是既定设定不是猜测', built.prompt.includes('既定设定'));
+}
+
+/* ------------------------------------------------------------------ 收尾 */
 console.log(`\n${'-'.repeat(46)}`);
 console.log(`通过 ${pass} 项，失败 ${fail} 项`);
 if (fail) {

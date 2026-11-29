@@ -7,6 +7,7 @@ import { EXT_NAME, bindContext, loadConfig, saveConfig } from './lib/config.js';
 import { emptyData, isDataEmpty, loadData, saveData, clearData, snapshot, restoreLatestSnapshot } from './lib/store.js';
 import { advanceTurn, applyResult, missingSlotCount } from './lib/engine.js';
 import { buildAdvancePrompt, buildSinglePrompt } from './lib/prompt.js';
+import { collectWorldbook } from './lib/worldbook.js';
 import { generateWorld } from './lib/generate.js';
 import { applyInject, clearInject, buildInjectText } from './lib/inject.js';
 import {
@@ -121,14 +122,26 @@ async function runGeneration({ slots, singleId = null, label = '推进世界' } 
     try {
         snapshot(label);
 
+        // 世界书要在建 prompt 之前拿到（buildAdvancePrompt 是同步的，不碰异步）。
+        // 读失败不能把整次推进搞挂 —— collectWorldbook 内部已经兜住了，这里只记一笔。
+        let wbText = '';
+        try {
+            const wb = await collectWorldbook(state.cfg, ctx);
+            wbText = wb.text || '';
+            if (wb.error) log('世界书：', wb.error);
+            else if (wb.count) log(`世界书：命中 ${wb.count} 段，共 ${wbText.length} 字`);
+        } catch (e) {
+            log('读世界书出错（已忽略）', e);
+        }
+
         let systemPrompt;
         let prompt;
         if (singleId) {
-            const built = buildSinglePrompt(state.cfg, state.data, ctx, singleId);
+            const built = buildSinglePrompt(state.cfg, state.data, ctx, singleId, { worldbook: wbText });
             systemPrompt = built.systemPrompt;
             prompt = built.prompt;
         } else {
-            const built = buildAdvancePrompt(state.cfg, state.data, ctx, { slots: wantSlots });
+            const built = buildAdvancePrompt(state.cfg, state.data, ctx, { slots: wantSlots, worldbook: wbText });
             systemPrompt = built.systemPrompt;
             prompt = built.prompt;
             if (shouldRoll(state.data, state.cfg)) {
