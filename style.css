@@ -318,6 +318,21 @@
     word-break: break-word;
 }
 
+/* 「本轮看到了什么」里可折叠的大段原文：默认收起，展开后能翻很高 */
+.pw-fold { margin-top: 10px; }
+.pw-fold > summary {
+    cursor: pointer;
+    padding: 6px 8px;
+    border-radius: 8px;
+    background: #0d1a2b;
+    border: 1px solid #1e2d44;
+    color: #b6c2d4;
+    font-size: 12px;
+}
+.pw-fold > summary:hover { border-color: #2f4a6d; }
+.pw-fold[open] > summary { border-color: #38bdf8; color: #7dd3fc; }
+.pw-fold .pw-preview { max-height: 60vh; }
+
 /* --------------------------------------------------------------- 控件 */
 
 .pw-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }

@@ -24,6 +24,9 @@ const state = {
     lastError: '',
     lastRun: null,
     lastRaw: '',
+    // 「本轮看到了什么」：把这次真正发出去的提示词原样留一份，只读、不参与任何判断。
+    // 用户原话："查看本轮这个插件都看到了什么，但是不能影响到插件别的任何功能"。
+    lastInput: null,
     autoCounter: 0,
     timers: new Set(),
     ui: null,
@@ -131,9 +134,11 @@ async function runGeneration({ slots, singleId = null, label = '推进世界' } 
         // 世界书要在建 prompt 之前拿到（buildAdvancePrompt 是同步的，不碰异步）。
         // 读失败不能把整次推进搞挂 —— collectWorldbook 内部已经兜住了，这里只记一笔。
         let wbText = '';
+        let wbDiag = null;
         try {
             const wb = await collectWorldbook(state.cfg, ctx);
             wbText = wb.text || '';
+            wbDiag = wb.diag || null;
             if (wb.error) {
                 log('世界书：', wb.error);
             } else if (wb.count) {
@@ -160,6 +165,21 @@ async function runGeneration({ slots, singleId = null, label = '推进世界' } 
                 prompt += `\n${buildDiceAddendum(roll, state.cfg)}`;
             }
         }
+
+        /* 记一份「本轮到底发了什么」。
+         * 纯旁路：不改 prompt、不传进请求、不参与任何判断，只在面板里给人看。
+         * 所以在拼完 prompt、真正发出去之前拷一份就行。 */
+        state.lastInput = {
+            at: new Date().toISOString(),
+            label,
+            singleId: singleId || '',
+            systemPrompt,
+            prompt,
+            worldbook: wbText,
+            worldbookDiag: wbDiag,
+            chatTurns: state.cfg.chatHistoryTurns,
+            chatTotal: ctx.chat.length,
+        };
 
         let text = '';
         let value = null;
@@ -437,6 +457,7 @@ function initOnce() {
             },
             clear: () => {
                 state.data = clearData();
+                state.lastInput = null;
                 ensureSchedule(state.data, state.cfg);
                 persist();
             },
@@ -451,6 +472,9 @@ function initOnce() {
                 return false;
             },
             injectPreview: () => buildInjectText(state.cfg, state.data),
+            /* 只读：把上一次真正发出去的提示词原样交出去。
+             * 不重新拼、不读世界书、不碰网络 —— 这样"查看"永远不会改变任何行为。 */
+            lastInput: () => state.lastInput,
             applyInjectNow: () => applyInject(state.cfg, state.data),
             stopTimers: () => clearTimers(),
             isDataEmpty: () => isDataEmpty(state.data),

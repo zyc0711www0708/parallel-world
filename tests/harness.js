@@ -658,6 +658,45 @@
                     ? '事件详情页能进能出=过'
                     : `事件详情页能进能出=败(${detailNote})`);
 
+                /* ---- 「本轮看到了什么」只读页 ----
+                   上面刚点过一次「推进世界」，所以 lastInput 里应该有东西。
+                   要验三件事：① 按钮在、能进能出；② 页面里真能看到分段字数；
+                   ③ 最关键 —— 打开这一页不能改变任何东西（不能再发请求、不能改状态）。 */
+                let peekNote = 'ok';
+                try {
+                    document.querySelector('.pw-rail-btn[data-tab="ov"]')?.click();
+                    await new Promise(r => setTimeout(r, 120));
+                    const peekBtn = document.querySelector('[data-act="show-input"]');
+                    if (!peekBtn) peekNote = '总览页没有「本轮看到了什么」按钮';
+                    else {
+                        const rawBefore = JSON.stringify(window.__harness.lastGenRaw || {});
+                        const promptBefore = window.__harness.extensionPrompt?.['pw_ext_parallel_world'] || '';
+                        peekBtn.click();
+                        await new Promise(r => setTimeout(r, 200));
+                        const page = document.querySelector('.pw-detailpage');
+                        const text = page ? (page.innerText || '') : '';
+                        if (!page) peekNote = '点了没进页面';
+                        else if (!text.includes('总共发出去')) peekNote = '页面里没有总量那一行';
+                        else if (!text.includes('【最近的对话')) peekNote = '没有按段列出发出去的内容';
+                        else if (!text.includes('设置的是读几轮')) peekNote = '没显示读几轮';
+                        // 只读校验：进这一页前后，请求体和注入都必须一模一样
+                        else {
+                            const rawAfter = JSON.stringify(window.__harness.lastGenRaw || {});
+                            const promptAfter = window.__harness.extensionPrompt?.['pw_ext_parallel_world'] || '';
+                            if (rawAfter !== rawBefore) peekNote = '看了一下就重发了请求';
+                            else if (promptAfter !== promptBefore) peekNote = '看了一下就改了注入';
+                            else {
+                                document.querySelector('[data-act="close-input"]')?.click();
+                                await new Promise(r => setTimeout(r, 150));
+                                if (!document.querySelector('[data-act="show-input"]')) peekNote = '关掉后没回到总览页';
+                            }
+                        }
+                    }
+                } catch (e) { peekNote = String(e?.message || e); }
+                verdict.push(peekNote === 'ok'
+                    ? '本轮看到了什么：能看、分段有字数、且只看不改=过'
+                    : `本轮看到了什么=败(${peekNote})`);
+
                 /* ---- v0.4.8：注入预览里不该再有态度数值 / 防 OOC / 世界时间 ---- */
                 document.querySelector('.pw-rail-btn[data-tab="ov"]')?.click();
                 await new Promise(r => setTimeout(r, 120));
