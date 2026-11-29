@@ -713,13 +713,15 @@
                         ['input[data-act="breach-clean-route"]', '防路由'],
                         ['[data-set="cfg:breachCustomRules"]', '自定义清洗'],
                         ['input[data-act="breach-mask"]', '打码'],
-                        ['input[data-act="breach-mask-codepoint"]', '码点打码'],
+                        ['[data-set="cfg:breachMaskStyle"]', '打码风格'],
                         ['[data-set="cfg:breachEscape"]', '转义档位'],
                         ['input[data-act="breach-escape-worldbook"]', '转义世界书'],
                         ['input[data-act="breach-escape-history"]', '转义正文'],
                         ['input[data-act="breach-padding"]', '中性填充'],
                         ['[data-set="cfg:breachPaddingChars"]', '填充字数'],
                         ['input[data-act="breach-think-repair"]', 'think 修补'],
+                        ['[data-set="cfg:thinkLevel"]', '思考等级'],
+                        ['[data-set="cfg:nativeThinking"]', '原生思考'],
                     ];
                     const missing = need.filter(([sel]) => !document.querySelector(sel)).map(([, name]) => name);
                     if (missing.length) pageNote = `缺 ${missing.join('/')}`;
