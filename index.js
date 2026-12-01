@@ -14,6 +14,8 @@ import {
     ensureSchedule, shouldRoll, rollDie, recordRoll, fillDiceResult, decayDice, buildDiceAddendum,
 } from './lib/dice.js';
 import { extractJson, shapeResult } from './lib/parse.js';
+import { readPresetPrompts, collectSegments, presetPrefix, presetTurns, describePreset } from './lib/preset.js';
+import { worldTools, TOOL_INSTRUCTION, OUTPUT_ENCODE_INSTRUCTION } from './lib/tools.js';
 import { mountUI } from './lib/ui.js';
 
 const state = {
@@ -166,6 +168,49 @@ async function runGeneration({ slots, singleId = null, label = '推进世界' } 
             }
         }
 
+        /* v0.9.0「跟随当前预设」。
+         * 用户实测：同一套提示词在酒馆里写得好好的，接到我们这儿就被拒。
+         * 差别是请求长什么样 —— 预设里有几段专门让模型肯写，我们 system 里一个字都没有。
+         * 这里把当前预设那几段原样读出来拼进去；勾了「工具强塞」再追加提交指令。
+         *
+         * 全部从酒馆自己的数据里读，不联网、不执行预设里的脚本。
+         * 一项都没勾时整段跳过，行为与旧版完全一样。 */
+        let fakeTurns = null;
+        let tools = null;
+        let presetInfo = null;
+        if (state.cfg.followPreset === true) {
+            const collected = collectSegments(readPresetPrompts(ctx));
+            const prefix = presetPrefix(collected, { usePersona: state.cfg.presetPersona !== false });
+            if (prefix) systemPrompt = `${prefix}\n\n${systemPrompt}`;
+            if (state.cfg.presetTurns !== false) {
+                const turns = presetTurns(collected);
+                if (turns.length) fakeTurns = turns;
+            }
+            if (state.cfg.useToolOutput !== false) {
+                systemPrompt += `\n\n${TOOL_INSTRUCTION}`;
+                tools = worldTools();
+            }
+            if (state.cfg.outputEncode === true) {
+                systemPrompt += `\n\n${OUTPUT_ENCODE_INSTRUCTION}`;
+            }
+            presetInfo = {
+                kinds: collected.map(s => s.kind),
+                chars: collected.reduce((n, s) => n + (s.content?.length || 0), 0),
+                turns: Array.isArray(fakeTurns) ? fakeTurns.length : 0,
+                tool: !!tools,
+                encode: state.cfg.outputEncode === true,
+            };
+            // 预设在酒馆里能被读到、但挑不到那几段时要说清楚，不然用户以为生效了。
+            const d = describePreset(ctx);
+            if (!collected.length) {
+                log(`跟随预设：当前预设里有 ${d.total} 条提示词，但没挑到「人设/上下文构造/免责许可」这几类，本轮只用我们自己的措辞。`);
+            } else {
+                log(`跟随预设：挑到 ${collected.length} 段共 ${presetInfo.chars} 字（${collected.map(s => s.name).join('｜')}）`
+                    + (fakeTurns ? `；伪造 ${fakeTurns.length} 轮对话` : '')
+                    + (tools ? '；开启工具提交' : ''));
+            }
+        }
+
         /* 记一份「本轮到底发了什么」。
          * 纯旁路：不改 prompt、不传进请求、不参与任何判断，只在面板里给人看。
          *
@@ -202,7 +247,7 @@ async function runGeneration({ slots, singleId = null, label = '推进世界' } 
             if (attempt > 1 && !state.cfg.enabled) {
                 throw new Error('总开关在推进过程中被关掉了，取消了自动重试。');
             }
-            const res = await generateWorld(state.cfg, { systemPrompt, prompt });
+            const res = await generateWorld(state.cfg, { systemPrompt, prompt, fakeTurns, tools });
             state.lastRun = {
                 at: new Date().toISOString(),
                 elapsedMs: res.elapsedMs,
@@ -210,6 +255,9 @@ async function runGeneration({ slots, singleId = null, label = '推进世界' } 
                 attempt,
                 structured: !!res.structured,
                 schemaFallback: !!res.schemaFallback,
+                toolFallback: !!res.toolFallback,
+                viaTool: !!res.viaTool,
+                preset: presetInfo,
                 guard: res.guard || null,
                 thinkRepaired: !!res.thinkRepaired,
             };

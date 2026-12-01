@@ -672,59 +672,74 @@
                 document.querySelector('.pw-rail-btn[data-tab="cfg"]')?.click();
                 await new Promise(r => setTimeout(r, 150));
 
-                /* ---- v0.5.0：破限开关 + 结构化输出开关 ----
-                   v0.5.5 起结构化输出默认关（用户的中转不认 response_format），
-                   破限仍默认开。v0.6.0 起破限的细项搬到独立页，词表不再在设置页。 */
+/* ---- v0.9.0：破限整页换成「跟随当前预设」----
+                   v0.5.5 起结构化输出默认关（用户的中转不认 response_format）。
+                   跟随预设默认也关（用户 m10203：要不要用预设由他自己点）。 */
                 const breachChk = document.querySelector('input[data-act="breach"]');
                 const breachOpen = document.querySelector('[data-act="open-breach"]');
                 const schemaChkCfg = document.querySelector('input[data-act="json-schema"]');
-                verdict.push(breachChk && breachChk.checked && breachOpen
+                verdict.push(breachChk && breachChk.checked === false && breachOpen
                     && schemaChkCfg && schemaChkCfg.checked === false
-                    ? '破限默认开、结构化输出默认关=过'
-                    : `破限默认开、结构化输出默认关=败(破限=${!!breachChk}/${breachChk?.checked} 入口=${!!breachOpen} 结构化=${!!schemaChkCfg}/${schemaChkCfg?.checked})`);
+                    ? '跟随预设默认关、结构化输出默认关=过'
+                    : `跟随预设默认关、结构化输出默认关=败(开关=${!!breachChk}/${breachChk?.checked} 入口=${!!breachOpen} 结构化=${!!schemaChkCfg}/${schemaChkCfg?.checked})`);
                 let breachNote = 'ok';
                 if (breachChk) {
                     breachChk.click();
                     await new Promise(r => setTimeout(r, 120));
                     const after = document.querySelector('input[data-act="breach"]');
                     if (!after) breachNote = '点完开关不见了';
-                    else if (after.checked !== false) breachNote = '点了没关掉';
+                    else if (after.checked !== true) breachNote = '点了没打开';
                     else {
                         after.click();
                         await new Promise(r => setTimeout(r, 120));
                         const back = document.querySelector('input[data-act="breach"]');
-                        if (!back?.checked) breachNote = '再点一次没开回来';
+                        if (back?.checked) breachNote = '再点一次没关掉';
                     }
                 } else breachNote = '没有开关';
                 verdict.push(breachNote === 'ok'
-                    ? '破限开关能关能开=过'
-                    : `破限开关能关能开=败(${breachNote})`);
+                    ? '跟随预设开关能开能关=过'
+                    : `跟随预设开关能开能关=败(${breachNote})`);
 
-                /* ---- v0.8.0：破限页照双马尾插件页重排（编号行 + 分段按钮）---- */
+                /* ---- v0.9.0：预设页 = 五项 + 实况卡；旧的打码/注音/破甲整套不该再出现 ---- */
                 let pageNote = 'ok';
                 const entry = document.querySelector('[data-act="open-breach"]');
-                if (!entry) pageNote = '设置页没有打开破限设置的入口';
+                if (!entry) pageNote = '设置页没有打开预设设置的入口';
                 else {
                     entry.click();
                     await new Promise(r => setTimeout(r, 150));
-                    const seg = (key) => `[data-act="set-cfg"][data-key="${key}"]`;
                     const need = [
+                        ['[data-act="set-cfg"][data-key="followPreset"]', '总开关'],
+                        ['[data-act="set-cfg"][data-key="presetPersona"]', '人设段'],
+                        ['[data-act="set-cfg"][data-key="presetTurns"]', '示范对话'],
+                        ['[data-act="set-cfg"][data-key="useToolOutput"]', '工具强塞'],
+                        ['[data-act="set-cfg"][data-key="outputEncode"]', '输出编码'],
                         ['[data-set="cfg:thinkLevel"]', '思考等级'],
-                        ['[data-key="nativeThinking"]', '原生思考'],
-                        ['[data-key="breachPadding"]', '塞垃圾'],
-                        ['[data-set="cfg:breachPaddingChars"]', '填充字数'],
-                        ['[data-key="breachCleanRoute"]', '防路由'],
-                        ['[data-act="breach-level"]', '破甲'],
-                        ['[data-key="breachInputMode"]', '输入转义'],
-                        ['[data-key="breachThinkRepair"]', '输出侧小修'],
-                        ['[data-set="cfg:breachCustomRules"]', '自定义清洗'],
-                        ['[data-set="cfg:breachWords"]', '额外打码词'],
+                        ['[data-act="set-cfg"][data-key="nativeThinking"]', '原生思考'],
+                        ['[data-act="set-cfg"][data-key="breachThinkRepair"]', '输出侧小修'],
                     ];
                     const missing = need.filter(([sel]) => !document.querySelector(sel)).map(([, name]) => name);
                     if (missing.length) pageNote = `缺 ${missing.join('/')}`;
                     else {
-                        // 分段按钮点一遍：取每组的第二项，点了要变成 pw-on，再点回第一项
-                        const groups = ['nativeThinking', 'breachPadding', 'breachCleanRoute', 'breachInputMode', 'breachThinkRepair'];
+                        // 旧的破限开关必须一个都不剩（用户 m10203 要求整页撤掉）
+                        const gone = [
+                            ['[data-key="breachInputMode"]', '输入转义'],
+                            ['[data-key="breachPadding"]', '塞垃圾'],
+                            ['[data-key="breachMask"]', '打码'],
+                            ['[data-act="breach-level"]', '破甲'],
+                            ['[data-set="cfg:breachCustomRules"]', '自定义清洗'],
+                        ];
+                        const left = gone.filter(([sel]) => document.querySelector(sel)).map(([, name]) => name);
+                        if (left.length) pageNote = `旧开关没删干净：${left.join('/')}`;
+                    }
+                    if (pageNote === 'ok') {
+                        // 实况卡必须在（读不到预设也要如实说，不能空着）
+                        const hasProbe = [...document.querySelectorAll('.pw-card-title')]
+                            .some(t => t.textContent.includes('实况'));
+                        if (!hasProbe) pageNote = '没有「实况」卡';
+                    }
+                    if (pageNote === 'ok') {
+                        // 五个分段按钮各点一遍：点第二项要选中，再点第一项要回得来
+                        const groups = ['presetPersona', 'presetTurns', 'useToolOutput', 'outputEncode'];
                         for (const key of groups) {
                             const btns = document.querySelectorAll(`[data-act="set-cfg"][data-key="${key}"]`);
                             if (btns.length < 2) { pageNote = `${key} 分段按钮不足两个`; break; }
@@ -739,15 +754,6 @@
                             const back = document.querySelector(`[data-act="set-cfg"][data-key="${key}"].pw-on`);
                             if (!back || back.dataset.val !== first.dataset.val) { pageNote = `${key} 没点回来`; break; }
                         }
-                        // 破甲与输入转义也各点一次（它们走单独的 act）
-                        for (const act of ['breach-level']) {
-                            const btns = document.querySelectorAll(`[data-act="${act}"]`);
-                            if (btns.length < 3) { pageNote = `${act} 按钮不足`; break; }
-                            btns[2].click();
-                            await new Promise(r => setTimeout(r, 80));
-                            const now = document.querySelector(`[data-act="${act}"].pw-on`);
-                            if (!now || now.dataset.val !== btns[2].dataset.val) { pageNote = `${act} 点了没选中`; break; }
-                        }
                     }
                     if (pageNote === 'ok') {
                         const backBtn = document.querySelector('[data-act="close-breach"]');
@@ -760,8 +766,8 @@
                     }
                 }
                 verdict.push(pageNote === 'ok'
-                    ? '破限独立页：入口、全部分项开关、返回=过'
-                    : `破限独立页：入口、全部分项开关、返回=败(${pageNote})`);
+                    ? '预设页：五项开关、实况卡、旧开关清干净、返回=过'
+                    : `预设页：五项开关、实况卡、旧开关清干净、返回=败(${pageNote})`);
 
                 /* ---- 事件详情二级页：点事件卡进去，只显示这一条，关掉回列表 ---- */
                 // 先切到事件页签
