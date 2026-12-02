@@ -14,8 +14,7 @@ import {
     ensureSchedule, shouldRoll, rollDie, recordRoll, fillDiceResult, decayDice, buildDiceAddendum,
 } from './lib/dice.js';
 import { extractJson, shapeResult } from './lib/parse.js';
-import { readPresetPrompts, collectSegments, presetPrefix, presetTurns, describePreset } from './lib/preset.js';
-import { worldTools, TOOL_INSTRUCTION, OUTPUT_ENCODE_INSTRUCTION } from './lib/tools.js';
+import { applyPreset } from './lib/apply-preset.js';
 import { mountUI } from './lib/ui.js';
 
 const state = {
@@ -179,36 +178,15 @@ async function runGeneration({ slots, singleId = null, label = '推进世界' } 
         let tools = null;
         let presetInfo = null;
         if (state.cfg.followPreset === true) {
-            const collected = collectSegments(readPresetPrompts(ctx));
-            const prefix = presetPrefix(collected, { usePersona: state.cfg.presetPersona !== false });
-            if (prefix) systemPrompt = `${prefix}\n\n${systemPrompt}`;
-            if (state.cfg.presetTurns !== false) {
-                const turns = presetTurns(collected);
-                if (turns.length) fakeTurns = turns;
-            }
-            if (state.cfg.useToolOutput !== false) {
-                systemPrompt += `\n\n${TOOL_INSTRUCTION}`;
-                tools = worldTools();
-            }
-            if (state.cfg.outputEncode === true) {
-                systemPrompt += `\n\n${OUTPUT_ENCODE_INSTRUCTION}`;
-            }
-            presetInfo = {
-                kinds: collected.map(s => s.kind),
-                chars: collected.reduce((n, s) => n + (s.content?.length || 0), 0),
-                turns: Array.isArray(fakeTurns) ? fakeTurns.length : 0,
-                tool: !!tools,
-                encode: state.cfg.outputEncode === true,
-            };
-            // 预设在酒馆里能被读到、但挑不到那几段时要说清楚，不然用户以为生效了。
-            const d = describePreset(ctx);
-            if (!collected.length) {
-                log(`跟随预设：当前预设里有 ${d.total} 条提示词，但没挑到「人设/上下文构造/免责许可」这几类，本轮只用我们自己的措辞。`);
-            } else {
-                log(`跟随预设：挑到 ${collected.length} 段共 ${presetInfo.chars} 字（${collected.map(s => s.name).join('｜')}）`
-                    + (fakeTurns ? `；伪造 ${fakeTurns.length} 轮对话` : '')
-                    + (tools ? '；开启工具提交' : ''));
-            }
+            // 五项接线在 lib/apply-preset.js 里（纯函数，可单测）。
+            // v0.9.0 第一版写在这里，把 collectSegments 的返回值当数组用，
+            // 用户一点开关就报 `collected.map is not a function`。
+            const applied = applyPreset(state.cfg, ctx, systemPrompt);
+            systemPrompt = applied.systemPrompt;
+            fakeTurns = applied.fakeTurns;
+            tools = applied.tools;
+            presetInfo = applied.info;
+            if (applied.note) log(applied.note);
         }
 
         /* 记一份「本轮到底发了什么」。

@@ -1988,6 +1988,56 @@ group('工具强塞 tools.js（v0.9.0）');
     ok('空参数返回 null', normalizeArgs('   ') === null && normalizeArgs(undefined) === null);
 }
 
+group('跟随预设接线 apply-preset.js（v0.9.1 修 collected.map 崩）');
+{
+    const { applyPreset } = await import('../lib/apply-preset.js');
+    const prompts = [
+        { name: '（不要关）人设注入', content: '你是魔女之神。', system_prompt: true },
+        { name: '（不要关）上下文构造-衔接', content: '|用户|你好\n|魔女之神|照写。', system_prompt: true },
+    ];
+    const ctx = { chatCompletionSettings: { prompts } };
+    const base = { followPreset: true, presetPersona: true, presetTurns: true, useToolOutput: true, outputEncode: false };
+
+    // 这一条就是用户实测崩掉的路径：collectSegments 返回对象，被当数组 .map。
+    let r = null;
+    let err = '';
+    try { r = applyPreset(base, ctx, '我们自己的一段话'); } catch (e) { err = e.message; }
+    ok('打开跟随预设不会崩', !err, err);
+    ok('人设段拼在 system 最前面', !!r && r.systemPrompt.startsWith('你是魔女之神'));
+    ok('我们自己的话还在（在后面）', !!r && r.systemPrompt.includes('我们自己的一段话'));
+    ok('示范对话拆成真消息两轮', !!r && Array.isArray(r.fakeTurns) && r.fakeTurns.length === 2);
+    ok('工具被带上', !!r && Array.isArray(r.tools) && r.tools[0].function.name === 'submit_world');
+    ok('info 里记了段名与字数', !!r && r.info.kinds.length === 2, r && `chars=${r.info.chars}`);
+    ok('note 说了挑到几段', !!r && r.note.includes('挑到 2 段') && r.note.includes('人设注入'));
+
+    // 关掉总开关：一个字段都不该动
+    const off = applyPreset({ ...base, followPreset: false }, ctx, '原样');
+    ok('总开关关着时 system 不动', off.systemPrompt === '原样' && off.fakeTurns === null && off.tools === null && off.info === null);
+    ok('总开关关着时不产生说明', off.note === '');
+
+    // 单项关闭
+    const noPersona = applyPreset({ ...base, presetPersona: false }, ctx, '正文');
+    ok('关掉人设段就不拼前缀', !noPersona.systemPrompt.includes('魔女之神'));
+    const noTurns = applyPreset({ ...base, presetTurns: false }, ctx, '正文');
+    ok('关掉示范对话就没有伪轮', noTurns.fakeTurns === null && noTurns.info.turns === 0);
+    const noTool = applyPreset({ ...base, useToolOutput: false }, ctx, '正文');
+    ok('关掉工具就不带 tools', noTool.tools === null && !noTool.systemPrompt.includes('submit_world'));
+    const enc = applyPreset({ ...base, outputEncode: true }, ctx, '正文');
+    ok('打开输出编码会追加指令', enc.systemPrompt.includes('<output_encode>') && enc.info.encode === true);
+
+    // 预设里挑不到那几类：要明说只用我们自己的措辞（不能假装生效）
+    const emptyCtx = { chatCompletionSettings: { prompts: [{ name: '世界书设定', content: 'x', system_prompt: true }] } };
+    const miss = applyPreset(base, emptyCtx, '正文');
+    ok('挑不到段时走兜底措辞', miss.systemPrompt.includes('创作工具的内部说明'));
+    ok('挑不到段时说明写清楚了', miss.note.includes('没挑到'));
+    ok('挑不到段仍会带工具（总开关开着）', miss.tools !== null);
+
+    // 上下文完全拿不到也不能崩
+    let err2 = '';
+    try { applyPreset(base, null, '正文'); } catch (e) { err2 = e.message; }
+    ok('拿不到酒馆上下文也不崩', !err2, err2);
+}
+
 console.log(`\n${'-'.repeat(46)}`);
 console.log(`通过 ${pass} 项，失败 ${fail} 项`);
 if (fail) {
