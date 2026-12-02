@@ -15,6 +15,7 @@ import {
 } from './lib/dice.js';
 import { extractJson, shapeResult } from './lib/parse.js';
 import { applyPreset } from './lib/apply-preset.js';
+import { decideAdvance, markAdvanced, replySignature } from './lib/turn.js';
 import { mountUI } from './lib/ui.js';
 
 const state = {
@@ -61,6 +62,7 @@ function reloadAll() {
     state.cfg = loadConfig();
     state.data = loadData();
     if (!state.data) state.data = emptyData();
+    adoptCurrentReply(ctx);
     ensureSchedule(state.data, state.cfg);
     // 关掉总开关时必须清注入，不能无条件写回去 —— 否则切换聊天/重载扩展会把
     // 「已关闭」的世界状态重新塞进正文，看起来像还在用。
@@ -70,6 +72,19 @@ function reloadAll() {
         clearInject();
     }
     state.ui?.refresh?.();
+}
+
+/**
+ * 载入时把「当前最后一条回复」认成已经推过。
+ * 不这么做的话，重进酒馆的第一帧渲染就会被当成一条新回复，白推一次 ——
+ * 这正是用户说的「重进酒馆他就更新一下」。
+ * 只写内存不落盘：这一步不算推进，等真的出了新回复才写存档。
+ */
+function adoptCurrentReply(ctx) {
+    const sig = replySignature(ctx?.chat);
+    if (!sig) return;
+    if (!state.data.lastIds || typeof state.data.lastIds !== 'object') state.data.lastIds = {};
+    if (!state.data.lastIds.lastAdvance) state.data.lastIds.lastAdvance = sig;
 }
 
 function persist() {
@@ -326,6 +341,13 @@ function onAssistantMessage() {
     if (!ctx) return;
     if (!state.cfg.enabled) return;
     if (state.generating) return;
+
+    /* 只有「真的多出一条角色回复」才推进。
+     * 用户实测的问题：重进酒馆、变量更新、别的插件改消息，都会让渲染事件再响一次，
+     * 以前每响一次就推一次。这里按「第几条 + 发送时间」认身份，同一条只推一次。 */
+    const verdict = decideAdvance(state.data, ctx.chat);
+    if (!verdict.advance) return;
+    markAdvanced(state.data, verdict.signature);
 
     const retired = advanceTurn(state.data);
     decayDice(state.data);

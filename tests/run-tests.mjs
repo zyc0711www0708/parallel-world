@@ -13,6 +13,7 @@ import { collectWorldbook } from '../lib/worldbook.js';
 import { ensureSchedule, shouldRoll, rollDie, recordRoll, decayDice } from '../lib/dice.js';
 import * as think from '../lib/think.js';
 import { loadData, saveData, clearData, isDataEmpty, snapshot, restoreLatestSnapshot } from '../lib/store.js';
+import { replySignature, decideAdvance, markAdvanced } from '../lib/turn.js';
 
 let pass = 0;
 let fail = 0;
@@ -2065,6 +2066,49 @@ group('历史改真多轮（v0.9.2）');
     ok('显式关掉才回退到老做法', built3.prompt.includes('【最近的对话'));
     ok('单事件推进也听从 historyAsTurns', buildSinglePrompt(cfg2, data2, ctx2, 'none', { historyAsTurns: false }).prompt.includes('【最近的对话'));
     ok('走不到真多轮时历史不会两边都没有', buildAdvancePrompt(cfg2, data2, ctx2, { slots: 1, historyAsTurns: false }).prompt.includes('【最近的对话'));
+}
+
+group('推进时机 turn.js（v0.9.3 一条正文只推一次）');
+{
+    const asst = (text, date, extra = {}) => ({ mes: text, is_user: false, send_date: date, extra });
+    const user = (text, date) => ({ mes: text, is_user: true, send_date: date });
+    const chatA = [user('继续', 'd0'), asst('正文一', 'd1')];
+
+    ok('角色正文能认出身份', replySignature(chatA) === '2:d1', replySignature(chatA));
+    ok('用户消息不算', replySignature([asst('正文一', 'd1'), user('继续', 'd2')]) === '', '空');
+    ok('系统消息不算', replySignature([asst('正文一', 'd1'), { mes: '变量已更新', is_user: false, is_system: true, send_date: 'd2' }]) === '', '空');
+    ok('隐藏的小系统消息不算', replySignature([asst('正文一', 'd1'), asst('x', 'd2', { isSmallSys: true })]) === '', '空');
+    ok('空正文不算', replySignature([{ mes: '   ', is_user: false, send_date: 'd3' }]) === '', '空');
+    ok('空聊天不算', replySignature([]) === '', '空');
+
+    const data = { lastIds: {} };
+    const first = decideAdvance(data, chatA);
+    ok('新回复第一次要推进', first.advance === true, first.reason);
+    markAdvanced(data, first.signature);
+
+    ok('同一条回复再触发不推进', decideAdvance(data, chatA).advance === false, '');
+    ok('正文被编辑也不推进', decideAdvance(data, [user('继续', 'd0'), asst('正文一（改过）', 'd1')]).advance === false, '');
+    ok('整段重新渲染也不推进', decideAdvance(data, chatA.map(m => ({ ...m }))).advance === false, '');
+    ok('切 swipe 不推进', decideAdvance(data, [user('继续', 'd0'), asst('正文一·换了个写法', 'd1', { swipe_id: 1 })]).advance === false, '');
+    ok('变量更新后仍未推进', (() => {
+        const c = chatA.map(m => ({ ...m, extra: { ...(m.extra || {}), mvux: 9 } }));
+        return decideAdvance(data, c).advance === false;
+    })(), '');
+
+    const next = decideAdvance(data, [...chatA, asst('正文二', 'd2')]);
+    ok('真出了新回复才推进', next.advance === true, next.reason);
+    ok('新回复的身份串不一样', next.signature !== first.signature, '');
+    ok('老存档没有记录时当作没推过', decideAdvance({}, chatA).advance === true, '');
+    ok('markAdvanced 会补上 lastIds', (() => {
+        const d = {};
+        markAdvanced(d, '2:d1');
+        return d.lastIds && d.lastIds.lastAdvance === '2:d1';
+    })(), '');
+    ok('markAdvanced 不会把空串写进去', (() => {
+        const d = { lastIds: { autoCounter: 3 } };
+        markAdvanced(d, '');
+        return d.lastIds.lastAdvance === undefined && d.lastIds.autoCounter === 3;
+    })(), '');
 }
 
 console.log(`\n${'-'.repeat(46)}`);
