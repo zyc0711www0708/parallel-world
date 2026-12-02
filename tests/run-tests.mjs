@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 /**
  * 自测：只测纯逻辑（解析、合并、注入文本、骰子、配置规整）。
  * 界面和真机行为测不到 —— 那必须在真的酒馆里点一遍。
@@ -14,6 +16,7 @@ import { ensureSchedule, shouldRoll, rollDie, recordRoll, decayDice } from '../l
 import * as think from '../lib/think.js';
 import { loadData, saveData, clearData, isDataEmpty, snapshot, restoreLatestSnapshot } from '../lib/store.js';
 import { replySignature, decideAdvance, markAdvanced } from '../lib/turn.js';
+import { dayKeyOf, rollDay, ensurePace, applyPaceBefore, commitPace, paceBriefing } from '../lib/pacing.js';
 
 let pass = 0;
 let fail = 0;
@@ -973,7 +976,7 @@ group('世界书（v0.5.1 自己遍历条目）');
     ok('老配置升级后单条上限走新默认', oldC.chatMessageMax === 3000);
     const v6 = normalizeConfig({ cfgVersion: 6, chatTurnBudget: 500 });
     ok('v6 配置里的 chatTurnBudget 被丢掉', !('chatTurnBudget' in v6));
-    ok('v6 配置升级到 v12', v6.cfgVersion === 12);
+    ok('v6 配置升级到 v13', v6.cfgVersion === 13);
 
     // ⑦ 边界夹取
     ok('单条上限负数归 0', normalizeConfig({ chatMessageMax: -100 }).chatMessageMax === 0);
@@ -1755,7 +1758,7 @@ group('流式输出（v0.5.5）');
     {
         const old = normalizeConfig({ cfgVersion: 5, jsonSchema: true, breach: true });
         ok('老配置的 jsonSchema=true 升级后变成关', old.jsonSchema === false);
-        ok('老配置升级后 cfgVersion 变成 12', old.cfgVersion === 12);
+        ok('老配置升级后 cfgVersion 变成 13', old.cfgVersion === 13);
         const newer = normalizeConfig({ cfgVersion: 6, jsonSchema: true });
         ok('已经是 v6 的配置里用户自己打开的就保留', newer.jsonSchema === true);
     }
@@ -2109,6 +2112,129 @@ group('推进时机 turn.js（v0.9.3 一条正文只推一次）');
         markAdvanced(d, '');
         return d.lastIds.lastAdvance === undefined && d.lastIds.autoCounter === 3;
     })(), '');
+}
+
+group('推演节奏 pacing.js（v0.9.4 一天别出太多大事）');
+{
+    ok('从世界时间里抽出「哪一天」', dayKeyOf('延熹二年正月初二上午') === '延熹二年正月初二');
+    ok('时刻词后面的部分不算天数', dayKeyOf('斗罗历2888年12月5日下午2点15分') === '斗罗历2888年12月5日');
+    ok('只有年份也能抽', dayKeyOf('大唐贞观十二年腊月初九 戌时三刻') === '大唐贞观十二年腊月初九');
+    ok('抽不出日期就返回空串', dayKeyOf('') === '' && dayKeyOf('  ') === '');
+    ok('「未明确」不当作新的一天', rollDay({}, '未明确').day === '');
+
+    const d1 = { modules: [], pace: { day: '延熹二年正月初二', high: ['催债'], critical: [] } };
+    const before = JSON.stringify(d1.pace.high);
+    rollDay(d1, '延熹二年正月初二下午');
+    ok('同一天不清账', JSON.stringify(d1.pace.high) === before);
+    rollDay(d1, '延熹二年正月初三清晨');
+    ok('换天就清零', d1.pace.day === '延熹二年正月初三' && d1.pace.high.length === 0);
+
+    // 极高预算 1：今天已经有 1 起了，新的极高要被降成 high
+    const cfgPace = normalizeConfig({ cfgVersion: 13 });
+    const d2 = { modules: [], pace: { day: '延熹二年正月初二', high: [], critical: ['围别苑'] } };
+    const shaped2 = {
+        worldClock: '延熹二年正月初二下午',
+        modules: [{ id: 'new-1', title: '羽林骑冲狱', impactLevel: 'critical' }],
+    };
+    const w2 = applyPaceBefore(shaped2, d2, cfgPace);
+    ok('今天极高额度用完了：新的极高降成 high', shaped2.modules[0].impactLevel === 'high');
+    ok('降级原因写进了 warnings', w2.some(x => x.indexOf('降为 high') >= 0));
+
+    // 高影响预算 3：今天已经 3 起了，新的高影响降成 mid
+    const d3 = { modules: [], pace: { day: '延熹二年正月初二', high: ['a', 'b', 'c'], critical: [] } };
+    const shaped3 = {
+        worldClock: '延熹二年正月初二下午',
+        modules: [{ id: 'new-2', title: '又一桩兵变', impactLevel: 'high' }],
+    };
+    const w3 = applyPaceBefore(shaped3, d3, cfgPace);
+    ok('今天高影响额度用完了：新的高影响降成 mid', shaped3.modules[0].impactLevel === 'mid');
+    ok('高影响降级也写了原因', w3.some(x => x.indexOf('降为 mid') >= 0));
+
+    // 已有事件按原等级继续推进，不该被扣第二次额度
+    const d4 = {
+        modules: [{ id: 'ev-1', title: '旧事', impactLevel: 'high' }],
+        pace: { day: '延熹二年正月初二', high: ['a', 'b', 'c'], critical: [] },
+    };
+    const shaped4 = {
+        worldClock: '延熹二年正月初二下午',
+        modules: [{ id: 'ev-1', title: '旧事', impactLevel: 'high' }],
+    };
+    applyPaceBefore(shaped4, d4, cfgPace);
+    ok('已有事件按原等级推进不会被降级', shaped4.modules[0].impactLevel === 'high');
+
+    // 等级被抬高时才扣额度
+    const d5 = {
+        modules: [{ id: 'ev-1', title: '旧事', impactLevel: 'low' }],
+        pace: { day: '延熹二年正月初二', high: ['a', 'b', 'c'], critical: [] },
+    };
+    const shaped5 = {
+        worldClock: '延熹二年正月初二下午',
+        modules: [{ id: 'ev-1', title: '旧事', impactLevel: 'critical' }],
+    };
+    applyPaceBefore(shaped5, d5, cfgPace);
+    ok('等级被抬高才扣额度（超出同样降级）', shaped5.modules[0].impactLevel === 'mid' || shaped5.modules[0].impactLevel === 'high');
+
+    // 记账
+    const d6 = { modules: [], pace: { day: '延熹二年正月初二', high: [], critical: [] } };
+    commitPace(d6, [{ title: '甲', impactLevel: 'critical' }, { title: '乙', impactLevel: 'high' }, { title: '丙', impactLevel: 'low' }]);
+    ok('极高记进极高那一栏', d6.pace.critical.indexOf('甲') >= 0);
+    ok('高影响记进高影响那一栏', d6.pace.high.indexOf('乙') >= 0);
+    ok('低影响不记账', d6.pace.high.indexOf('丙') < 0);
+    commitPace(d6, [{ title: '甲', impactLevel: 'critical' }]);
+    ok('同一条重复记不会翻倍', d6.pace.critical.length === 1);
+
+    // 提示词里的节奏账
+    const budget = paceBriefing(cfgPace, d3);
+    ok('额度用完时明说不要再出新的大事', budget.indexOf('额度已经用掉了') >= 0);
+    ok('节奏账里写出了今天几起', budget.indexOf('高影响 3 起') >= 0);
+    const empty = paceBriefing(cfgPace, { modules: [], pace: { day: '延熹二年正月初二', high: [], critical: [] } });
+    ok('一件大事都没出时也不逼它出事', empty.indexOf('平常的一天') >= 0);
+
+    // 关掉开关 / 填 0
+    const off = normalizeConfig({ cfgVersion: 13, paceGuard: false });
+    const shapedOff = { worldClock: '延熹二年正月初二下午', modules: [{ id: 'new-9', title: '随便', impactLevel: 'critical' }] };
+    applyPaceBefore(shapedOff, { modules: [], pace: { day: '延熹二年正月初二', high: ['a'], critical: ['b'] } }, off);
+    ok('关掉开关就不降级', shapedOff.modules[0].impactLevel === 'critical');
+    ok('关掉开关就没有节奏账', paceBriefing(off, d3) === '');
+    const zero = normalizeConfig({ cfgVersion: 13, paceHighPerDay: 0, paceCriticalPerDay: 0 });
+    const shapedZero = { worldClock: '延熹二年正月初二下午', modules: [{ id: 'new-8', title: '随便', impactLevel: 'critical' }] };
+    applyPaceBefore(shapedZero, { modules: [], pace: { day: '延熹二年正月初二', high: ['a', 'b', 'c'], critical: ['x'] } }, zero);
+    ok('填 0 就是不限', shapedZero.modules[0].impactLevel === 'critical');
+
+    // 接进 applyResult：降级 + warnings 一起返回
+    const d7 = { modules: [], turn: 0, npcs: [], npcRelations: [], factionReputation: {}, inject: {}, pace: { day: '延熹二年正月初二', high: ['a', 'b', 'c'], critical: [] } };
+    const shaped7 = shapeResult({
+        world_clock: '延熹二年正月初二下午',
+        modules: [{ id: 'new-5', type: 'event', title: '兵变', detail: '四件事都写清', impact_level: 'critical', progress_enabled: true, progress: 0, remaining_turns: 2 }],
+    });
+    const res7 = applyResult(d7, shaped7, cfgPace);
+    ok('超预算的事件在并进世界状态前就被降了', d7.modules[0] && d7.modules[0].impactLevel === 'mid');
+    ok('降级原因跟着 applyResult 一起返回', res7.warnings.some(x => x.indexOf('降为') >= 0));
+    ok('极高也算进高影响额度（用户那天正是三件大事后又刷一场兵变）', d7.pace.high.length === 3 && d7.pace.critical.length === 0);
+}
+
+// ── ui.js 的绑定键必须和配置键一一对上（v0.9.4 起自动查）
+// 面板里 data-set="cfg:X" / data-key="X" 打错一个字，渲染出来就是 undefined，
+// 而这种错纯逻辑测试完全看不见 —— 这里直接扫源码比对。
+group('面板绑定键与配置键对得上（防打错字）');
+{
+    const ui = readFileSync(new URL('../lib/ui.js', import.meta.url), 'utf8');
+    const cfgKeys = new Set(Object.keys(DEFAULT_CONFIG));
+    const grab = (re) => { const out = []; let m; while ((m = re.exec(ui))) out.push(m[1]); return out; };
+    const setKeys = [...new Set(grab(/data-set="cfg:([A-Za-z0-9_]+)"/g))];
+    const keyKeys = [...new Set(grab(/data-key="([A-Za-z0-9_]+)"/g))];
+    ok('面板里的设置键不算少', setKeys.length >= 3);
+    const missSet = setKeys.filter(k => !cfgKeys.has(k));
+    ok(`data-set="cfg:*" 全部在 DEFAULT_CONFIG 里（缺：${missSet.join(',') || '无'}）`, missSet.length === 0);
+    const missKey = keyKeys.filter(k => !cfgKeys.has(k));
+    ok(`data-key="*" 全部在 DEFAULT_CONFIG 里（缺：${missKey.join(',') || '无'}）`, missKey.length === 0);
+    ok('没有 data-set="cfg:undefined"', ui.indexOf('data-set="cfg:undefined"') < 0);
+    ok('没有 data-set="cfg:NaN"', ui.indexOf('data-set="cfg:NaN"') < 0);
+    // 推演节奏那张卡（v0.9.4）的三处绑定必须都在，且 handleAction 认得它
+    ok('参数页有节奏总开关', ui.indexOf('data-act="pace-guard"') >= 0);
+    ok('参数页有高影响上限输入框', ui.indexOf('data-set="cfg:paceHighPerDay"') >= 0);
+    ok('参数页有极高上限输入框', ui.indexOf('data-set="cfg:paceCriticalPerDay"') >= 0);
+    ok('handleAction 认得 pace-guard', ui.indexOf("case 'pace-guard'") >= 0);
 }
 
 console.log(`\n${'-'.repeat(46)}`);

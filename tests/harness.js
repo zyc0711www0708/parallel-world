@@ -485,6 +485,16 @@
                 const hasNpcCard = /角色写法/.test(cfgTxt) && !!document.querySelector('[data-set="cfg:npcUpdateCount"]');
                 const hasEventGuide = !!document.querySelector('[data-set="cfg:eventGuide"]');
                 const hasNpcGuide = !!document.querySelector('[data-set="cfg:npcGuide"]');
+                // v0.9.4：推演节奏三个控件必须在参数页里，且默认值照默认配置来
+                const paceChk = document.querySelector('[data-act="pace-guard"]');
+                const paceHigh = document.querySelector('[data-set="cfg:paceHighPerDay"]');
+                const paceCrit = document.querySelector('[data-set="cfg:paceCriticalPerDay"]');
+                verdict.push(paceChk && paceChk.checked
+                    ? '节奏记账开关在参数页且默认开=过'
+                    : `节奏记账开关在参数页且默认开=败(存在=${!!paceChk} 勾选=${paceChk ? paceChk.checked : 'n/a'})`);
+                verdict.push(paceHigh && paceHigh.value === '3' && paceCrit && paceCrit.value === '1'
+                    ? '节奏额度默认 每天3起高影响/1起极高=过'
+                    : `节奏额度默认 每天3起高影响/1起极高=败(高=${paceHigh ? paceHigh.value : 'n/a'} 极高=${paceCrit ? paceCrit.value : 'n/a'})`);
                 verdict.push(hasEventCard && hasNpcCard && hasEventGuide && hasNpcGuide
                     ? '设置页事件/角色分开=过'
                     : `设置页事件/角色分开=败(事件卡=${hasEventCard} 角色卡=${hasNpcCard} 事件要求框=${hasEventGuide} 角色要求框=${hasNpcGuide})`);
