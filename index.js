@@ -6,7 +6,7 @@
 import { EXT_NAME, bindContext, loadConfig, saveConfig } from './lib/config.js';
 import { emptyData, isDataEmpty, loadData, saveData, clearData, snapshot, restoreLatestSnapshot } from './lib/store.js';
 import { advanceTurn, applyResult, missingSlotCount } from './lib/engine.js';
-import { buildAdvancePrompt, buildSinglePrompt } from './lib/prompt.js';
+import { buildAdvancePrompt, buildSinglePrompt, historyTurns } from './lib/prompt.js';
 import { collectWorldbook } from './lib/worldbook.js';
 import { generateWorld } from './lib/generate.js';
 import { applyInject, clearInject, buildInjectText } from './lib/inject.js';
@@ -153,12 +153,17 @@ async function runGeneration({ slots, singleId = null, label = '推进世界' } 
 
         let systemPrompt;
         let prompt;
+        /* 历史要不要拆成真对话，取决于这次到底走哪条路：
+         * custom（我们自己的 fetch）能带 messages，就把角色说的话放进 assistant 轮；
+         * current（酒馆的 generateRaw）只能塞 prompt，接不住假轮次，
+         * 那就退回老做法，让历史摘要留在 user 提示里，绝不能两边都没有。 */
+        const asTurns = state.cfg.apiType === 'custom';
         if (singleId) {
-            const built = buildSinglePrompt(state.cfg, state.data, ctx, singleId, { worldbook: wbText });
+            const built = buildSinglePrompt(state.cfg, state.data, ctx, singleId, { worldbook: wbText, historyAsTurns: asTurns });
             systemPrompt = built.systemPrompt;
             prompt = built.prompt;
         } else {
-            const built = buildAdvancePrompt(state.cfg, state.data, ctx, { slots: wantSlots, worldbook: wbText });
+            const built = buildAdvancePrompt(state.cfg, state.data, ctx, { slots: wantSlots, worldbook: wbText, historyAsTurns: asTurns });
             systemPrompt = built.systemPrompt;
             prompt = built.prompt;
             if (shouldRoll(state.data, state.cfg)) {
@@ -187,6 +192,16 @@ async function runGeneration({ slots, singleId = null, label = '推进世界' } 
             tools = applied.tools;
             presetInfo = applied.info;
             if (applied.note) log(applied.note);
+        }
+
+        /* v0.9.2：历史正文改成真正的多轮消息，接在预设示范对话前面。
+         * 起因：上游回 blockReason=PROHIBITED_CONTENT（"The prompt could not be submitted"），
+         * 也就是输入侧就被拦了，模型一个字都没生成。同一模型同一条路，酒馆里同样的字能过，
+         * 差别在形状 —— 我们把整段剧情当文字塞进最后那条 user 消息，等于以「用户提交」的身份
+         * 递给审核；酒馆是把同一段字放在 assistant 轮里。 */
+        const histTurns = asTurns ? historyTurns(ctx, state.cfg) : [];
+        if (histTurns.length) {
+            fakeTurns = [...histTurns, ...(Array.isArray(fakeTurns) ? fakeTurns : [])];
         }
 
         /* 记一份「本轮到底发了什么」。

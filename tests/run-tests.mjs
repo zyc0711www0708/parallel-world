@@ -8,7 +8,7 @@ import { normalizeConfig, DEFAULT_CONFIG, turnsToMessages } from '../lib/config.
 import { extractJson, shapeResult, normalizeImpact, clampProgress } from '../lib/parse.js';
 import { advanceTurn, applyResult, effectiveImpact, looksLikeInventedCalendar, missingSlotCount, sortForInject } from '../lib/engine.js';
 import { buildInjectText, applyInject, INJECT_KEY } from '../lib/inject.js';
-import { buildAdvancePrompt, buildSinglePrompt, stripExclusionTags, worldClues } from '../lib/prompt.js';
+import { buildAdvancePrompt, buildSinglePrompt, stripExclusionTags, worldClues, historyTurns } from '../lib/prompt.js';
 import { collectWorldbook } from '../lib/worldbook.js';
 import { ensureSchedule, shouldRoll, rollDie, recordRoll, decayDice } from '../lib/dice.js';
 import * as think from '../lib/think.js';
@@ -865,9 +865,11 @@ group('世界书（v0.5.1 自己遍历条目）');
     const wbReal = await collectWorldbook(normalizeConfig({}), ctxReal);
     const data0 = { modules: [], npcs: [], inject: {}, turn: 2 };
     const built = buildAdvancePrompt(normalizeConfig({}), data0, baseCtx, { slots: 1, worldbook: wbReal.text });
-    ok('世界书内容进到了推进提示里', built.prompt.includes('三层次卧'));
-    ok('带【世界书设定】小标题', built.prompt.includes('【世界书设定'));
-    ok('说明了这是既定设定不是猜测', built.prompt.includes('既定设定'));
+    // v0.9.2：世界书挪进 system —— 和酒馆一致，不再放在最后那条 user 消息里
+    ok('世界书内容进到了 system 里', built.systemPrompt.includes('三层次卧'));
+    ok('带【世界书设定】小标题', built.systemPrompt.includes('【世界书设定'));
+    ok('说明了这是既定设定不是猜测', built.systemPrompt.includes('既定设定'));
+    ok('世界书不再出现在 user 提示里', !built.prompt.includes('三层次卧'));
 }
 
 /* --------------------------------------------------- 读最近几轮正文（v0.4.7） */
@@ -914,9 +916,10 @@ group('世界书（v0.5.1 自己遍历条目）');
     const mkLong = (n) => Array.from({ length: n }, (_, i) => ({ is_user: i % 2 === 0, name: i % 2 ? '苏露璃' : '我', mes: `第${i}条` + '字'.repeat(300) }));
     const dataTurn = { turn: 5, modules: [], npcs: [], npcRelations: [], inject: { globalSummary: '', moduleSummaries: [] }, factionReputation: {}, globalState: { title: '', detail: '' }, worldClock: '', dice: { nextTurn: 0, log: [], last: null } };
     const ctxBig = { ...globalThis.SillyTavern.getContext(), chat: mkLong(120) };
-    const p3 = buildAdvancePrompt(normalizeConfig({ chatHistoryTurns: 3 }), dataTurn, ctxBig, { slots: 1 }).prompt;
-    const p30 = buildAdvancePrompt(normalizeConfig({ chatHistoryTurns: 30 }), dataTurn, ctxBig, { slots: 1 }).prompt;
-    const pAll = buildAdvancePrompt(normalizeConfig({ chatHistoryTurns: 0 }), dataTurn, ctxBig, { slots: 1 }).prompt;
+    // v0.9.2 起历史默认走真多轮；这一组测的是「塞进文字里」那条老路径，所以显式关掉
+    const p3 = buildAdvancePrompt(normalizeConfig({ chatHistoryTurns: 3 }), dataTurn, ctxBig, { slots: 1, historyAsTurns: false }).prompt;
+    const p30 = buildAdvancePrompt(normalizeConfig({ chatHistoryTurns: 30 }), dataTurn, ctxBig, { slots: 1, historyAsTurns: false }).prompt;
+    const pAll = buildAdvancePrompt(normalizeConfig({ chatHistoryTurns: 0 }), dataTurn, ctxBig, { slots: 1, historyAsTurns: false }).prompt;
     ok('读 3 轮能拿到最新那条', p3.includes('第119条'));
     ok('读 3 轮拿不到更早的（第 100 条不在）', !p3.includes('第100条'));
     ok('读 30 轮能看到第 60 条', p30.includes('第60条'));
@@ -936,7 +939,7 @@ group('世界书（v0.5.1 自己遍历条目）');
     }));
     const dataX = { turn: 5, modules: [], npcs: [], npcRelations: [], inject: { globalSummary: '', moduleSummaries: [] }, factionReputation: {}, globalState: { title: '', detail: '' }, worldClock: '', dice: { nextTurn: 0, log: [], last: null } };
     const ctxL = { ...globalThis.SillyTavern.getContext(), chat: mk(20, 1200) };
-    const build = (cfg) => buildAdvancePrompt(normalizeConfig(cfg), dataX, ctxL, { slots: 1 }).prompt;
+    const build = (cfg) => buildAdvancePrompt(normalizeConfig(cfg), dataX, ctxL, { slots: 1, historyAsTurns: false }).prompt;
 
     // ① 默认值：单条 3000（基本等于不砍）
     const d = normalizeConfig({});
@@ -953,8 +956,8 @@ group('世界书（v0.5.1 自己遍历条目）');
 
     // ④ 单条填 0 = 不限制
     const ctxHuge = { ...globalThis.SillyTavern.getContext(), chat: mk(4, 8000) };
-    const pHugeDefault = buildAdvancePrompt(normalizeConfig({ chatHistoryTurns: 2, chatMessageMax: 3000 }), dataX, ctxHuge, { slots: 1 }).prompt;
-    const pHugeFree = buildAdvancePrompt(normalizeConfig({ chatHistoryTurns: 2, chatMessageMax: 0 }), dataX, ctxHuge, { slots: 1 }).prompt;
+    const pHugeDefault = buildAdvancePrompt(normalizeConfig({ chatHistoryTurns: 2, chatMessageMax: 3000 }), dataX, ctxHuge, { slots: 1, historyAsTurns: false }).prompt;
+    const pHugeFree = buildAdvancePrompt(normalizeConfig({ chatHistoryTurns: 2, chatMessageMax: 0 }), dataX, ctxHuge, { slots: 1, historyAsTurns: false }).prompt;
     ok('单条填 0 后能读到 3000 字之外的内容', pHugeFree.length > pHugeDefault.length + 5000);
 
     // ⑤ 总量由「读几轮 × 单条上限」天然封住，不需要额外的预算字段
@@ -2036,6 +2039,32 @@ group('跟随预设接线 apply-preset.js（v0.9.1 修 collected.map 崩）');
     let err2 = '';
     try { applyPreset(base, null, '正文'); } catch (e) { err2 = e.message; }
     ok('拿不到酒馆上下文也不崩', !err2, err2);
+}
+
+/* ------------------------------------------- 历史改真多轮（v0.9.2） */
+group('历史改真多轮（v0.9.2）');
+{
+    const chat2 = [
+        { is_user: true, name: '我', mes: '第0条：用户说的话' },
+        { is_user: false, name: '苏露璃', mes: '第1条：角色说的话' },
+        { is_user: true, name: '我', mes: '第2条：用户说的话' },
+        { is_user: false, name: '苏露璃', mes: '第3条：角色说的话' },
+        { is_user: false, name: '苏露璃', mes: '```\n代码块不该进上下文\n```' },
+    ];
+    const ctx2 = { ...globalThis.SillyTavern.getContext(), chat: chat2 };
+    const data2 = { turn: 5, modules: [], npcs: [], npcRelations: [], inject: { globalSummary: '', moduleSummaries: [] }, factionReputation: {}, globalState: { title: '', detail: '' }, worldClock: '', dice: { nextTurn: 0, log: [], last: null } };
+    const cfg2 = normalizeConfig({ chatHistoryTurns: 10, chatMessageMax: 3000 });
+    const ht = historyTurns(ctx2, cfg2);
+    ok('历史被还原成 assistant 轮', ht.length === 2, `len=${ht.length}`);
+    ok('用户说过的话不再混进 assistant 轮', !ht.some(t => t.content.includes('用户说的话')));
+    ok('角色说过的话在里面', ht.some(t => t.content.includes('第1条')));
+    ok('代码块被省略掉', ht.every(t => !t.content.includes('代码块不该进上下文')));
+    const built2 = buildAdvancePrompt(cfg2, data2, ctx2, { slots: 1 });
+    ok('默认不再往 user 提示里塞历史段', !built2.prompt.includes('【最近的对话'));
+    const built3 = buildAdvancePrompt(cfg2, data2, ctx2, { slots: 1, historyAsTurns: false });
+    ok('显式关掉才回退到老做法', built3.prompt.includes('【最近的对话'));
+    ok('单事件推进也听从 historyAsTurns', buildSinglePrompt(cfg2, data2, ctx2, 'none', { historyAsTurns: false }).prompt.includes('【最近的对话'));
+    ok('走不到真多轮时历史不会两边都没有', buildAdvancePrompt(cfg2, data2, ctx2, { slots: 1, historyAsTurns: false }).prompt.includes('【最近的对话'));
 }
 
 console.log(`\n${'-'.repeat(46)}`);
