@@ -492,7 +492,11 @@
                 verdict.push(paceChk && paceChk.checked
                     ? '节奏记账开关在参数页且默认开=过'
                     : `节奏记账开关在参数页且默认开=败(存在=${!!paceChk} 勾选=${paceChk ? paceChk.checked : 'n/a'})`);
-                verdict.push(paceHigh && paceHigh.value === '3' && paceCrit && paceCrit.value === '1'
+                const paceFall = document.querySelector('[data-set=\"cfg:paceFallbackTurns\"]');
+verdict.push(paceFall && paceFall.value === '10'
+  ? '没有历法时按轮次兜底默认 10=过'
+  : `没有历法时按轮次兜底默认 10=败(值=${paceFall ? paceFall.value : 'n/a'})`);
+verdict.push(paceHigh && paceHigh.value === '3' && paceCrit && paceCrit.value === '1'
                     ? '节奏额度默认 每天3起高影响/1起极高=过'
                     : `节奏额度默认 每天3起高影响/1起极高=败(高=${paceHigh ? paceHigh.value : 'n/a'} 极高=${paceCrit ? paceCrit.value : 'n/a'})`);
                 verdict.push(hasEventCard && hasNpcCard && hasEventGuide && hasNpcGuide

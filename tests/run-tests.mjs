@@ -976,7 +976,7 @@ group('世界书（v0.5.1 自己遍历条目）');
     ok('老配置升级后单条上限走新默认', oldC.chatMessageMax === 3000);
     const v6 = normalizeConfig({ cfgVersion: 6, chatTurnBudget: 500 });
     ok('v6 配置里的 chatTurnBudget 被丢掉', !('chatTurnBudget' in v6));
-    ok('v6 配置升级到 v13', v6.cfgVersion === 13);
+    ok('v6 配置升级到 v14', v6.cfgVersion === 14);
 
     // ⑦ 边界夹取
     ok('单条上限负数归 0', normalizeConfig({ chatMessageMax: -100 }).chatMessageMax === 0);
@@ -1758,7 +1758,7 @@ group('流式输出（v0.5.5）');
     {
         const old = normalizeConfig({ cfgVersion: 5, jsonSchema: true, breach: true });
         ok('老配置的 jsonSchema=true 升级后变成关', old.jsonSchema === false);
-        ok('老配置升级后 cfgVersion 变成 13', old.cfgVersion === 13);
+        ok('老配置升级后 cfgVersion 变成 14', old.cfgVersion === 14);
         const newer = normalizeConfig({ cfgVersion: 6, jsonSchema: true });
         ok('已经是 v6 的配置里用户自己打开的就保留', newer.jsonSchema === true);
     }
@@ -2130,7 +2130,7 @@ group('推演节奏 pacing.js（v0.9.4 一天别出太多大事）');
     ok('换天就清零', d1.pace.day === '延熹二年正月初三' && d1.pace.high.length === 0);
 
     // 极高预算 1：今天已经有 1 起了，新的极高要被降成 high
-    const cfgPace = normalizeConfig({ cfgVersion: 13 });
+    const cfgPace = normalizeConfig({ cfgVersion: 14 });
     const d2 = { modules: [], pace: { day: '延熹二年正月初二', high: [], critical: ['围别苑'] } };
     const shaped2 = {
         worldClock: '延熹二年正月初二下午',
@@ -2191,12 +2191,12 @@ group('推演节奏 pacing.js（v0.9.4 一天别出太多大事）');
     ok('一件大事都没出时也不逼它出事', empty.indexOf('平常的一天') >= 0);
 
     // 关掉开关 / 填 0
-    const off = normalizeConfig({ cfgVersion: 13, paceGuard: false });
+    const off = normalizeConfig({ cfgVersion: 14, paceGuard: false });
     const shapedOff = { worldClock: '延熹二年正月初二下午', modules: [{ id: 'new-9', title: '随便', impactLevel: 'critical' }] };
     applyPaceBefore(shapedOff, { modules: [], pace: { day: '延熹二年正月初二', high: ['a'], critical: ['b'] } }, off);
     ok('关掉开关就不降级', shapedOff.modules[0].impactLevel === 'critical');
     ok('关掉开关就没有节奏账', paceBriefing(off, d3) === '');
-    const zero = normalizeConfig({ cfgVersion: 13, paceHighPerDay: 0, paceCriticalPerDay: 0 });
+    const zero = normalizeConfig({ cfgVersion: 14, paceHighPerDay: 0, paceCriticalPerDay: 0 });
     const shapedZero = { worldClock: '延熹二年正月初二下午', modules: [{ id: 'new-8', title: '随便', impactLevel: 'critical' }] };
     applyPaceBefore(shapedZero, { modules: [], pace: { day: '延熹二年正月初二', high: ['a', 'b', 'c'], critical: ['x'] } }, zero);
     ok('填 0 就是不限', shapedZero.modules[0].impactLevel === 'critical');
@@ -2237,6 +2237,60 @@ group('面板绑定键与配置键对得上（防打错字）');
     ok('handleAction 认得 pace-guard', ui.indexOf("case 'pace-guard'") >= 0);
 }
 
+// ── 推演铁律必须是通用写法（v0.9.5）
+// 用户原话（m11534）："这个好不通用啊那我要是换了别的身份呢……所以要你写个通用的"。
+// 这一组就是防止以后有人又往里塞某个具体作品的专有名词。
+group('推演铁律是通用的（不含某一部作品的专有名词）');
+{
+    const built = buildAdvancePrompt(normalizeConfig({ cfgVersion: 14 }),
+        { modules: [], npcs: [], npcRelations: [], worldClock: '第 1 天' },
+        globalThis.SillyTavern.getContext(), { slots: 0, historyAsTurns: false });
+    // 只看铁律这一段 —— system 里还有【世界书设定】这类必要的段，不能一起查。
+    const whole = built.systemPrompt;
+    const at = whole.indexOf('【推演铁律');
+    // 铁律正文一直到下一张卡（【今天的节奏账】或【世界书设定】）之前为止。
+    const stops = ['【今天', '【世界书设定', '【最近的对话'].map(k => whole.indexOf(k, at + 1)).filter(x => x > 0);
+    const endAt = stops.length ? Math.min.apply(null, stops) : whole.length;
+    const sys = at < 0 ? '' : whole.slice(at, endAt);
+    const banned = ['禁军', '羽林', '内侍', '宫门', '司隶', '太尉', '世界书', '皇帝', '朝廷', '门生故吏', '梁冀', '徐璜'];
+    const hit = banned.filter(w => sys.indexOf(w) >= 0);
+    ok(`铁律里没有具体作品的专有名词（命中：${hit.join(",") || "无"}）`, hit.length === 0);
+    ok('四组的标题都在', ['A 条件与因果', 'B 连续与留痕', 'C 信息与主体性', 'D 节奏与形态'].every(t => sys.indexOf(t) >= 0));
+    ok('十五项一条不少（都在铁律这一段里）', Array.from({ length: 15 }, (_, i) => `${i + 1}. `).every(p => sys.indexOf(p) >= 0));
+    ok('点了 detail 就是事件正文', whole.indexOf('detail') >= 0 && whole.indexOf('那条事件的正文') >= 0);
+    ok('语气是「默认不发生」而不是「不许」', whole.indexOf('默认不发生') >= 0);
+    ok('「为什么是现在」在', whole.indexOf('为什么是现在') >= 0);
+}
+
+// ── 没有历法时按轮次清账（v0.9.5）
+group('没有历法的题材按轮次兜底（v0.9.5）');
+{
+    const cfgFb = normalizeConfig({ cfgVersion: 14 });
+    const dFb = { modules: [], turn: 0, npcs: [], npcRelations: [], factionReputation: {}, inject: {}, pace: { day: '', high: ['a', 'b', 'c'], critical: ['x'], turnMark: 0 } };
+    // 第 3 轮：还没到 10 轮，账不清
+    const shaped3 = { worldClock: '未明确', modules: [{ id: 'n1', title: '兵变', impactLevel: 'critical' }] };
+    applyPaceBefore(shaped3, { ...dFb, turn: 3 }, cfgFb);
+    ok('没到轮次间隔就不清账（该降还是降）', shaped3.modules[0].impactLevel === 'mid');
+    // 第 12 轮：跨过了 10 轮，账清零，这件新事不再被压
+    const dFb2 = { ...dFb, turn: 12, pace: { day: '', high: ['a', 'b', 'c'], critical: [], turnMark: 0 } };
+    const shaped12 = { worldClock: '未明确', modules: [{ id: 'n2', title: '第二场', impactLevel: 'high' }] };
+    applyPaceBefore(shaped12, dFb2, cfgFb);
+    ok('跨过间隔后额度重新就有了', shaped12.modules[0].impactLevel === 'high');
+    // 填 0 = 永不按轮次清账
+    const zeroTurn = normalizeConfig({ cfgVersion: 14, paceFallbackTurns: 0 });
+    const shapedZ = { worldClock: '未明确', modules: [{ id: 'n3', title: '第三场', impactLevel: 'high' }] };
+    applyPaceBefore(shapedZ, { ...dFb, turn: 99 }, zeroTurn);
+    ok('填 0 就不按轮次清账', shapedZ.modules[0].impactLevel === 'mid');
+    // 有历法时照旧按世界日清账，轮次兜底不插手
+    const dDay = { ...dFb, turn: 50, pace: { day: '延熹二年正月初一', high: ['a', 'b', 'c'], critical: [], turnMark: 0 } };
+    const shapedDay = { worldClock: '延熹二年正月初二上午', modules: [{ id: 'n4', title: '换天了', impactLevel: 'high' }] };
+    applyPaceBefore(shapedDay, dDay, cfgFb);
+    // 「第 3 天 / 第 4 天」这种序号是有效的一天，不该走轮次兜底
+    const dOrd = { ...dFb, turn: 3, pace: { day: '第3天', high: ['a', 'b', 'c'], critical: [], turnMark: 0 } };
+    const shapedOrd = { worldClock: '第 4 天下午', modules: [{ id: 'n5', title: '换天', impactLevel: 'high' }] };
+    applyPaceBefore(shapedOrd, dOrd, cfgFb);
+    ok('「第 N 天」算有效的一天，换天就清账', shapedOrd.modules[0].impactLevel === 'high');
+}
 console.log(`\n${'-'.repeat(46)}`);
 console.log(`通过 ${pass} 项，失败 ${fail} 项`);
 if (fail) {
